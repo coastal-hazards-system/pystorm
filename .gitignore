@@ -30,3 +30,11 @@ Thumbs.db
 
 # Office lock/temp files (e.g. an open slide-deck .pptx in PowerPoint)
 ~$*
+
+# Companion whitepapers and slide decks (local documents, not versioned in this repo).
+# Global by name pattern so every module's, and any future module's, are covered.
+*_Whitepaper.md
+*_Slides.md
+*_Slides*.pptx
+*_Slides*.pdf
+*_Slides*.html
