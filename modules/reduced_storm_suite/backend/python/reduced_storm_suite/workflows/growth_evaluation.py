@@ -169,7 +169,7 @@ def run_growth_evaluation(cfg: Optional[dict] = None):
         X, Y_r, cfg["alpha_default"], cfg["beta_default"])
     X_scaled = scaler_X.transform(X)
 
-    aer_hdr = "  ".join(f"bias_aer{n:>4d}" for n in report_aer)
+    aer_hdr = "  ".join(f"bias_aer{n:>7g}" for n in report_aer)
     print(f"\n[4] Growth sweep  (full range, no early stop) ...")
     print(f"    {'k':>4s} | {'cov':>5s} | {'disc':>6s} | "
           f"{'rmse':>6s} | {aer_hdr}")
@@ -192,7 +192,7 @@ def run_growth_evaluation(cfg: Optional[dict] = None):
         history.append({"k": k, **sf, **hc_m})
 
         aer_vals = "  ".join(
-            f"{hc_m[f'bias_aer{n}']:>+10.4f}" for n in report_aer)
+            f"{hc_m[f'bias_aer{n:g}']:>+10.4f}" for n in report_aer)
         print(f"    {k:>4d} | {sf['coverage']:>5.3f} | "
               f"{sf['discrepancy']:>6.4f} | {hc_m['mean_rmse']:>6.4f} | "
               f"{aer_vals}")

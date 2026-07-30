@@ -49,7 +49,7 @@ def test_read_store_converts_minus_99999_to_nan(tmp_path):
 def test_read_store_drops_not_simulated_keeps_dry(tmp_path):
     """An all-NaN row (never simulated = failed HPC run) is dropped, but an
     all-(-99999) row (simulated, everywhere dry = valid storm) is KEPT. The
-    failed-storm test must run BEFORE the -99999 -> NaN normalisation."""
+    failed-storm test must run BEFORE the -99999 -> NaN normalization."""
     from reduced_storm_suite.io.store import read_store
     Y = np.array([
         [1.0, 0.5],
@@ -62,7 +62,7 @@ def test_read_store_drops_not_simulated_keeps_dry(tmp_path):
     data = read_store(p)
     assert data.X.shape == (3, 3), "only the not-simulated storm should drop"
     assert data.Y.shape == (3, 2)
-    # the kept dry storm is now all-NaN (sentinels normalised) but still present
+    # the kept dry storm is now all-NaN (sentinels normalized) but still present
     assert int(np.isnan(data.Y).all(axis=1).sum()) == 1, "dry storm wrongly dropped"
 
 

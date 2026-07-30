@@ -101,7 +101,7 @@ def main() -> None:
         a2.set_title(f"Canonical conversion (rel.err "
                      f"{np.mean(np.abs(W_pred-W)/W)*100:.1f}%)")
         a2.grid(alpha=0.3); a2.legend()
-        fig.suptitle("PyStorm-CSH actual duration vs equivalent width", fontweight="bold")
+        fig.suptitle("Actual duration vs equivalent width (PyStorm-CSH)", fontweight="bold")
         fig.tight_layout(); fig.savefig(outdir / "fig_actual_duration.png", dpi=120)
         plt.close(fig)
         print(f"wrote {outdir / 'fig_actual_duration.png'}")

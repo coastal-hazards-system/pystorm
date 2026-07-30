@@ -110,16 +110,23 @@ def _bias_at_aer_levels(
 ) -> dict:
     """Mean nodal bias at specific AER hazard levels.
 
-    Each level in ``report_aer`` is labelled by its MRI year N; the AER it
-    targets is 1/N (so N=1000 → AER=1e-3), and the result key is ``bias_aer{N}``.
+    Each entry of ``report_aer`` is an annual exceedance rate in yr^-1 (e.g.
+    1e-3), and the result key is ``bias_aer{rate:g}``.
     """
     tbl_aer = np.asarray(tbl_aer)
     result  = {}
-    for n in report_aer:                       # n = MRI-year level; AER = 1/n
-        col = int(np.argmin(np.abs(tbl_aer - 1.0 / n)))
+    for n in report_aer:
+        # Reject reciprocal-year values outright. Passing 1000 (meaning the
+        # 1e-3 yr^-1 level) used to be the convention here; silently matching
+        # it to the nearest AER column would report the wrong hazard level.
+        if n > 1.0:
+            raise ValueError(
+                f"bias_report_aer entry {n} looks like a reciprocal-year label, "
+                f"not an annual exceedance rate. Use {1.0 / n:g} (yr^-1) instead.")
+        col = int(np.argmin(np.abs(tbl_aer - n)))
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", RuntimeWarning)
-            result[f"bias_aer{n}"] = float(np.nanmean(HC_recon[:, col] - HC_bench[:, col]))
+            result[f"bias_aer{n:g}"] = float(np.nanmean(HC_recon[:, col] - HC_bench[:, col]))
     return result
 
 
@@ -286,7 +293,7 @@ def evaluate_hc_reconstruction(
     -------
     HC_recon : ndarray [m x N_AER]
     metrics  : dict  (mean_bias, mean_uncertainty, mean_rmse,
-                      bias_aer<N> for each N in report_aer)
+                      bias_aer<rate> for each rate in report_aer)
     """
     if report_aer is None:
         report_aer = []

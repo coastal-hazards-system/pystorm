@@ -26,7 +26,7 @@ default, or "mom" method-of-moments):
   "wmse" (DEFAULT) - a relative tolerance ``tol`` (default 5%) on the in-band
       minimum WMSE defines the WMSE-tolerance set of statistically-
       indistinguishable candidates; a ``tiebreak`` chooses within it. This is
-      the established behaviour. CAVEAT: the absolute-magnitude WMSE structurally
+      the established behavior. CAVEAT: the absolute-magnitude WMSE structurally
       shrinks into the over-fit sparse tail, so on some stations its minimum is a
       degenerate high-μ fit (ξ pinned at the lower clip); ``selection_warning``
       flags such a pick and points to "stability".
@@ -91,7 +91,7 @@ class QDOResult:
                               (NaN if no fit)
     scale          : ndarray  fitted GPD scale per candidate (NaN if no fit)
     shape_stability: ndarray  ROBUST local ξ-dispersion per candidate (scaled
-                              MAD over a neighbour window; lower = flatter/more
+                              MAD over a neighbor window; lower = flatter/more
                               stable; inf where unassessable) - the PRIMARY
                               selection signal (GPD threshold-stability)
     lambda_mu      : ndarray  exceedance rate above each candidate μ,
@@ -221,7 +221,7 @@ def select_gpd_threshold_qdo(
         Arbiter WITHIN the chosen candidate set. "stability" → smallest robust
         ξ-dispersion (ties → lowest μ); "lowest_mu" → lowest μ (most data).
     stability_window : int
-        Half-width (in candidates) of the neighbour window over which the robust
+        Half-width (in candidates) of the neighbor window over which the robust
         ξ-dispersion (scaled MAD) is measured.
     stab_tol : float
         ("stability" method) ξ-dispersion tolerance defining the plateau:
@@ -371,7 +371,7 @@ def select_gpd_threshold_qdo(
         except Exception:
             wmse[i] = np.nan
 
-    # Robust local ξ-dispersion (scaled MAD over the neighbour window): the
+    # Robust local ξ-dispersion (scaled MAD over the neighbor window): the
     # threshold-stability signal. Used to GATE in the "stability" method and as
     # the default in-set tie-break in both methods.
     shape_stability = _local_dispersion(shape, stability_window)

@@ -13,10 +13,9 @@ WHAT PST PRODUCES
 ================================================================================
 PST turns a Peaks-Over-Threshold (POT) sample of a coastal response (e.g. still
 water level, detrended water level, or non-tidal residual) into a HAZARD CURVE:
-the response magnitude as a function of its annual exceedance rate (AER) - or
-equivalently its mean return interval, MRI = 1 / AER - together with a
-confidence band that quantifies sampling uncertainty. The upper tail is
-modelled with a fitted
+the response magnitude as a function of its annual exceedance rate (AER, in
+yr^-1) - together with a CONDITIONAL confidence band (see step 5 for exactly
+what it does and does not cover). The upper tail is modeled with a fitted
 Generalized Pareto Distribution (GPD); the frequent (bulk) range is carried
 empirically; the two are spliced into one continuous curve.
 
@@ -29,8 +28,9 @@ extraction threshold u - produced by the peaks_over_threshold module.
 (1) Population rate λ_u.
     With n_pot peaks observed over a record of `record_length` years,
         λ_u = n_pot / record_length        [events / year].
-    `record_length` is taken from RECORD_LENGTH_YEARS, or auto-derived as
-    n_pot / EVENTS_PER_YEAR (see the Population-statistics option below).
+    `record_length` is the EFFECTIVE RECORD LENGTH: the time step times the
+    count of valid samples in the source series, in years (see the
+    Population-statistics options below).
 
 (2) Empirical AER (Weibull plotting positions).
     Sort the peaks descending (rank i = 1 is the largest). Each peak is assigned
@@ -106,19 +106,34 @@ extraction threshold u - produced by the peaks_over_threshold module.
       c. Sorts the realization descending.
     A GPD is fitted to EACH realization (same ξ-clip / σ-refit as the location
     search) and evaluated on the dense AER grid, yielding an ensemble of tail
-    curves. The BEST ESTIMATE is the across-realization mean; the CONFIDENCE
-    BAND is the 10th and 90th percentiles. RANDOM_SEED makes the ensemble
-    reproducible; more realizations → smoother, more stable bounds.
+    curves whose 10th and 90th percentiles form the band. RANDOM_SEED makes the
+    ensemble reproducible; more realizations → smoother, more stable bounds.
+
+    The BEST ESTIMATE is the across-realization mean. Set BEST_ESTIMATE =
+    "initial" to publish the single fit to the observed exceedances instead;
+    that estimator is deterministic (independent of seed and realization count)
+    but is computed from the OBSERVED sample while the band is the spread over
+    RESAMPLES, so nothing forces it inside its own interval.
+
+    WHAT THE BAND COVERS. Only the exceedance MAGNITUDES above μ are resampled.
+    Held fixed are: the selected location μ, the exceedance count n_exc, the
+    rate λ_μ, the effective record length, the empirical bulk, and the
+    threshold-selection method. So this is a CONDITIONAL tail-fit band, not a
+    total-uncertainty band: it answers "given this threshold and this event
+    rate, how well is the tail magnitude distribution determined". It is
+    therefore narrower than a full repeated-sampling interval, and it is
+    exactly zero in the empirical bulk, where nothing is resampled.
 
 (6) Hazard-curve development.
     The GPD tail (AER < λ_μ) is spliced onto the empirical bulk (AER ≥ λ_μ) to
     form one continuous curve, then interpolated in log-AER onto a fixed
-    22-point reporting grid spanning mean return intervals 0.1 … 1 000 000 years.
+    22-point reporting grid spanning annual exceedance rates 10 … 1e-6 yr^-1.
 
-Rate convention (must hold): EVENTS_PER_YEAR here MUST equal the POT module's
-target rate, because the POT stage trims each output to exactly
-EVENTS_PER_YEAR × effective_duration peaks - that is what lets PST recover
-`record_length` from the peak count alone.
+Rate convention: the effective record length is MEASURED from the POT module's
+processed series by default (USE_MEASURED_RECORD), so no assumption about the
+POT target rate is needed. EVENTS_PER_YEAR is only the legacy fallback; if a
+run lands there it must equal the POT target rate, and PST warns because it
+cannot verify that from its inputs.
 
 Input selection (INPUT_MODE)
 ----------------------------
@@ -170,6 +185,7 @@ ROOT = Path(__file__).resolve().parent
 
 # POT module outputs live alongside this module under modules/.
 POT_OUTPUTS_DIR = ROOT.parent / "peaks_over_threshold" / "data" / "outputs"
+POT_INPUTS_DIR  = ROOT.parent / "peaks_over_threshold" / "data" / "inputs"
 
 
 # ===========================================================================
@@ -195,14 +211,28 @@ PST_TARGETS = "both"          # "dwl", "ntr", or "both"
 STORM_COLUMN = "value"        # POT peaks column written by the POT module
 
 # ── Population statistics ───────────────────────────────────────────────────
-# Event rate used by PST:  λ_u = n_pot / record_length.
-# EVENTS_PER_YEAR must MATCH the POT target rate (TARGET_EVENTS_PER_YEAR): POT
-# trims each output to exactly EVENTS_PER_YEAR × effective_duration peaks, so:
-#   RECORD_LENGTH_YEARS = None  → AUTO: record_length = n_pot / EVENTS_PER_YEAR
-#                                 (recovers the effective duration; λ_u = rate).
-#   RECORD_LENGTH_YEARS = float → use this value as-is (override).
-EVENTS_PER_YEAR     = 10.0
+# The EFFECTIVE RECORD LENGTH is the denominator of the event rate
+# (λ_u = n_pot / record_length), so it sets every AER this module reports.
+# It is the time step times the count of VALID (non-NaN) samples in the
+# continuous series the peaks were drawn from, converted to years - gaps
+# excluded, because unrecorded hours are not exposure.
+#
+# Resolved by this precedence:
+#   1. RECORD_LENGTH_YEARS  - a number, used as-is.
+#   2. USE_MEASURED_RECORD  - MEASURED from the series POT processed. This is
+#                             the recommended path: it observes the exposure
+#                             instead of assuming it. In station mode the
+#                             series is found automatically under the POT
+#                             module's processed inputs.
+#   3. EVENTS_PER_YEAR      - LEGACY fallback, n_pot / EVENTS_PER_YEAR. Valid
+#                             only if this equals the rate POT trimmed to,
+#                             which PST cannot verify; a mismatch silently
+#                             rescales the whole hazard curve, so the run warns
+#                             when it lands here.
 RECORD_LENGTH_YEARS = None
+USE_MEASURED_RECORD = True         # measure from the POT module's series
+RECORD_DT_HOURS     = 1.0          # sampling interval of that series, hours
+EVENTS_PER_YEAR     = 10.0         # legacy fallback only
 
 # ── GPD location (μ) selection ──────────────────────────────────────────────
 # Selection band - μ is scanned/selected between these EMPIRICAL PERCENTILES of
@@ -216,6 +246,7 @@ BAND_CEILING_PCT = 99.0       # nor above this one (guardrail; floor usually bin
 # prevents the QDO search from over-fitting the sparse tail.
 MIN_EXCEEDANCES = 20
 
+
 # Accept set = in-band candidates whose WMSE is within this fraction of the climb
 # from the best fit (the floor, min WMSE) up to a robust ceiling: the highest
 # in-band WMSE that is not a Tukey outlier (<= Q3 + 1.5*IQR).
@@ -224,6 +255,7 @@ MIN_EXCEEDANCES = 20
 # as the data honestly allows but immune to a single freak-high fit. The tie-break
 # chooses among the set; widen this to let stability arbitrate over more fits.
 WMSE_TOLERANCE = 0.10
+
 
 # GPD-location selection method (see step 3 of the method header):
 #   "wmse"      (DEFAULT) - choose μ from the WMSE-tolerance set: in-band
@@ -276,6 +308,33 @@ GPD_TIEBREAK     = "stability"
 STABILITY_WINDOW = 3
 STABILITY_TOL    = 0.02
 
+# ── GPD shape admissible band ───────────────────────────────────────────────
+# xi governs tail growth, and so how far the curve climbs past the last
+# observation. The same bounds apply in the QDO scan, the initial fit and every
+# bootstrap realization, so the confidence limits are the spread of the
+# estimator that is published.
+#
+#   -0.50  Smith (1985) regularity limit. Below xi = -1/2 the MLE is not
+#          asymptotically normal and its standard errors lose their basis. A
+#          fit landing here is weakly identified, not an estimate of -0.5.
+#          Bounded surge tails can be more negative than this.
+#
+#   +0.33  ~1/3, where the GPD third moment diverges. A conservative
+#          model-class choice, NOT a requirement: GPD quantiles are finite for
+#          any xi. It exists to keep a poorly identified positive shape, which
+#          a few dozen exceedances readily produce, from extrapolating beyond
+#          what the site can support.
+#
+# Measured on the five reference gauges (dwl and ntr): +0.33 constrained
+# 36-51% of bootstrap realizations at 5 of the 10 station-targets. And at 7 of
+# 10, shapes ABOVE +0.33 were still statistically consistent with the sample -
+# so the bound is trimming fits the data support, not just implausible ones.
+# Where it constrains the fit the confidence limits are not sampling spread
+# alone. The QDO diagnostic plots xi against candidate mu; check whether the
+# selected mu sits on the bound.
+SHAPE_CLIP_LOW  = -0.5
+SHAPE_CLIP_HIGH = 0.33
+
 # ── Monte Carlo / smoothed bootstrap  (the hazard-curve uncertainty band) ───
 # The confidence band is a SMOOTHED BOOTSTRAP of the exceedances above μ (see
 # step 5 of the method header): each realization resamples the exceedances with
@@ -297,7 +356,7 @@ RANDOM_SEED     = 628
 BOOTSTRAP_DISTRIBUTION = "gaussian"
 
 # Kernel support (lo, hi), in units of the LOCAL ORDER-STATISTIC SPACING. (-1, 1)
-# bounds each perturbation to one neighbour gap, preserving rank order. Widen for
+# bounds each perturbation to one neighbor gap, preserving rank order. Widen for
 # more smoothing, narrow for less.
 BOOTSTRAP_TRUNCATION   = (-1.0, 1.0)
 
@@ -310,13 +369,32 @@ TARGET_YLABELS = {
     "ntr": "Non-Tidal Residual (m)",
 }
 
-# Hazard-curve plot series - toggle each on/off (all on by default).
+# Published best estimate.
+#   "initial"         - one GPD fitted to the observed exceedances. Deterministic:
+#                      it does not move with the seed or the realization count.
+#                      The standard extreme-value point estimator. DEFAULT.
+#   "bootstrap_mean" - the across-realization mean. Estimates the EXPECTED
+#                      ESTIMATOR rather than the target, inherits any bias from
+#                      the smoothing kernel, and shifts with the seed (measured
+#                      at 2 to 4 cm at AER 2e-3). Retained for comparison.
+# Both curves are always written to <base>_pst_hc_be_plt.csv; this selects
+# which one is published as BE.
+BEST_ESTIMATE = "bootstrap_mean"
+
+# Hazard-curve plot series - toggle each on/off.
 PLOT_SERIES = {
     "empirical_below": True,   # empirical WPP below the GPD location μ
     "empirical_above": True,   # empirical WPP above μ (distinct color)
-    "gpd_mean":        True,   # GPD best-estimate (mean) curve
-    "gpd_cl":          True,   # GPD 10-90% confidence-limit band
+    "gpd_mean":        True,   # the published best-estimate curve
+    "gpd_cl":          True,   # GPD 10-90% CONDITIONAL band (see note below)
     "gpd_threshold":   True,   # GPD location μ cross (horizontal + vertical line)
+    # MEDIAN (50% CL), dashed. ON by default - set False to suppress it. Its
+    # gap from the published mean shows how skewed the realization spread is
+    # at a given AER, which a symmetric-looking band otherwise hides.
+    "gpd_median": True,
+    # Across-realization MEAN, dotted. OFF because it duplicates the published
+    # curve exactly whenever BEST_ESTIMATE = "bootstrap_mean".
+    "gpd_boot_mean":   False,
 }
 
 # Render the QDO GPD-location (μ) selection diagnostics plot for visual QA.
@@ -354,7 +432,18 @@ def _ensure_cpp_extension() -> None:
     import time). A failed build is non-fatal - the pure-Python fallback runs.
     """
     pkg = _BACKEND_PY / "probabilistic_simulation_technique"
-    if any(p.suffix in (".pyd", ".so", ".dylib") for p in pkg.glob("_pst*")):
+    # Match THIS interpreter's ABI tag. A bare "_pst*" glob matches a kernel
+    # built for any other Python, so the build would be skipped, the import
+    # would fail, and the run would fall back to pure Python silently.
+    import importlib.machinery
+    # EXTENSION_SUFFIXES[0] is this interpreter's tagged suffix (e.g.
+    # ".cp314-win_amd64.pyd"); the rest are untagged fallbacks (".pyd"). Match
+    # the tagged name for THIS ABI, or a genuinely untagged build - but never a
+    # kernel tagged for a different interpreter, whose bare ".pyd" ending would
+    # otherwise satisfy a naive endswith() test.
+    suffixes = importlib.machinery.EXTENSION_SUFFIXES
+    accept = {"_pst" + s for s in suffixes}
+    if any(p.name in accept for p in pkg.glob("_pst*")):
         return
     build = ROOT / "backend" / "engines" / "build.py"
     if not build.is_file():
@@ -380,15 +469,21 @@ CONFIG = {
     "storm_column":        STORM_COLUMN,
     "record_length_years": RECORD_LENGTH_YEARS,
     "events_per_year":     EVENTS_PER_YEAR,
+    "use_measured_record": USE_MEASURED_RECORD,
+    "record_dt_hours":     RECORD_DT_HOURS,
+    "pot_inputs_dir":      POT_INPUTS_DIR,
     "threshold_min_percentile": BAND_FLOOR_PCT,
     "threshold_max_percentile": BAND_CEILING_PCT,
     "wmse_tolerance":      WMSE_TOLERANCE,
     "min_exceedances":     MIN_EXCEEDANCES,
     "gpd_selection":       GPD_SELECTION,
     "gpd_fit_method":      GPD_FIT_METHOD,
+    "best_estimate":       BEST_ESTIMATE,
     "gof_statistic":       GOF_STATISTIC,
     "gof_significance":    GOF_SIGNIFICANCE,
     "gpd_tiebreak":        GPD_TIEBREAK,
+    "shape_clip_low":      SHAPE_CLIP_LOW,
+    "shape_clip_high":     SHAPE_CLIP_HIGH,
     "stability_window":    STABILITY_WINDOW,
     "stability_tol":       STABILITY_TOL,
     "num_simulations":     NUM_SIMULATIONS,

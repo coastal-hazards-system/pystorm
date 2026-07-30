@@ -8,7 +8,7 @@ hazard curves - ONE subplot per station - so the operator can compare, at a
 glance, how each method's threshold choice propagates to the hazard curve.
 Each subplot overlays the empirical POT points and the four best-estimate
 hazard curves, annotated with per-method metrics (selected μ, λ_μ, and the
-best-estimate magnitude at MRI = 100 and 500 yr).
+best-estimate magnitude at AER = 1e-2 and 2e-3 yr^-1).
 
 Headless by design. Writes one figure per (series × fit) to
 data/outputs/plots/testbed/method_testbed_<series>_<fit>.png - so the mle and
@@ -124,9 +124,9 @@ def main(series="dwl", fit="mle"):
     # AER decreases left→right (rarer events on the right), like a return plot.
     np.atleast_1d(axes)[0].invert_xaxis()
     np.atleast_1d(axes)[-1].set_xlabel(
-        "Annual Exceedance Rate, AER (1/yr)   [MRI = 1 / AER]", fontsize=11)
-    fig.suptitle(f"PyStorm-PST GPD-location selection comparison "
-                 f"({series}, fit={fit})", fontsize=13, fontweight="bold")
+        "Annual Exceedance Rate (AER, yr$^{-1}$)", fontsize=11)
+    fig.suptitle(f"GPD-location selection comparison "
+                 f"({series}, fit={fit}) (PyStorm-PST)", fontsize=13, fontweight="bold")
     fig.tight_layout(rect=(0, 0, 1, 0.99))
 
     out = (ROOT / "data" / "outputs" / "plots" / "testbed"

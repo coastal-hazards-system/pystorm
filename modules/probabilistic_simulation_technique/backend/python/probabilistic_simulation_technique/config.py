@@ -46,6 +46,14 @@ class PlotSeriesConfig(BaseModel):
     gpd_mean:        bool = True   # GPD best-estimate (mean) curve
     gpd_cl:          bool = True   # GPD 10-90% confidence-limit band
     gpd_threshold:   bool = True   # GPD threshold cross (horizontal + vertical)
+    # Ensemble summaries drawn alongside the published best estimate.
+    # The MEDIAN (50% CL) is ON: its separation from the mean shows how skewed
+    # the realization spread is at a given AER, which a symmetric-looking band
+    # otherwise hides. Set False to suppress it.
+    # The MEAN is OFF: it duplicates the published curve exactly whenever
+    # best_estimate = "bootstrap_mean".
+    gpd_boot_mean:   bool = False  # across-realization mean
+    gpd_median: bool = True   # across-realization median (50% CL)
 
 
 class PSTConfig(BaseModel):
@@ -56,7 +64,11 @@ class PSTConfig(BaseModel):
     hazard-curve plot to ``plots_dir``.
     """
 
-    model_config = ConfigDict(frozen=True)
+    # extra="forbid": a misspelled option must fail loudly. The orchestrator
+    # entry splices the launcher dict in wholesale, so without this a typo
+    # (GPD_SELECTION= instead of gpd_selection=) is silently dropped and the
+    # run proceeds on defaults.
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     # ── I/O ────────────────────────────────────────────────────────────────
     input_csv:   Path
@@ -68,7 +80,16 @@ class PSTConfig(BaseModel):
     # record_length_years None -> auto: n_pot / events_per_year (POT trims to
     # exactly events_per_year × effective_duration peaks, so this inverts to the
     # effective duration). events_per_year must match the POT target rate.
+    # Resolution precedence: explicit record_length_years, else MEASURED from
+    # the continuous series the POT sample was drawn from (record_csv: the time
+    # step times the count of valid non-NaN samples, gaps excluded), else the
+    # legacy n_pot / events_per_year. Only the middle path observes the actual
+    # exposure; the last is an operator assertion nothing in PST's inputs can
+    # verify, and a mismatch silently rescales every annual exceedance rate.
     record_length_years: Optional[float] = Field(default=None, gt=0)
+    record_csv:          Optional[Path]  = None
+    record_column:       Optional[str]   = None   # None -> the value column
+    record_dt_hours:     float = Field(default=1.0, gt=0)
     events_per_year:     float = Field(default=10.0, gt=0)
 
     # ── Bootstrap / Monte Carlo ───────────────────────────────────────────
@@ -115,6 +136,19 @@ class PSTConfig(BaseModel):
     gpd_tiebreak:     Literal["stability", "lowest_mu"] = "stability"
     stability_window: int   = Field(default=3, ge=1)
     stability_tol:    float = Field(default=0.02, ge=0.0)
+
+    # ── Reported best estimate ─────────────────────────────────────────────
+    #   "bootstrap_mean" (DEFAULT) - the across-realization mean, taken from the
+    #                     same ensemble that defines the confidence limits.
+    #   "initial"         - one GPD fitted to the observed exceedances.
+    #                     Deterministic (independent of seed and realization
+    #                     count) and the standard extreme-value point estimate,
+    #                     but computed from the OBSERVED sample while the band
+    #                     is the spread over RESAMPLES, so nothing forces it
+    #                     inside its own interval.
+    # Both curves are always computed and exported; this selects which one is
+    # published.
+    best_estimate: Literal["initial", "bootstrap_mean"] = "bootstrap_mean"
 
     # ── GPD shape clipping (Luceño bounds, retained from v1) ───────────────
     shape_clip_low:  float = -0.5

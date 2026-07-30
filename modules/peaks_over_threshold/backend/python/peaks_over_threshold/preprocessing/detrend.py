@@ -7,10 +7,10 @@ Engine contract: DataFrame in, DataFrames out. No I/O, no plotting.
 Removes a linear sea-level trend from a water-level series by least-squares
 regression on time (POSIX seconds). Two centerings are offered:
 
-  "midpoint"  centre time at the midpoint of the National Tidal Datum Epoch
+  "midpoint"  center time at the midpoint of the National Tidal Datum Epoch
               (NTDE), e.g. 2012-2016 for Louisiana. Trend is reported relative
               to that epoch midpoint, matching NOAA datum conventions.
-  "ordinary"  centre time at the mean of the record.
+  "ordinary"  center time at the mean of the record.
 
 The fit is computed on the non-NaN samples only, then merged back onto the
 full input timeline so gaps (NaN values) are preserved for downstream
@@ -74,7 +74,7 @@ def detrend_time_series(
     slope_per_year : float, optional
         If given, use this slope (value-units per year, e.g. +0.0048 m/yr)
         directly instead of fitting one from the record. The trend line still
-        pivots about the chosen time centre. ``None`` (default) fits by least
+        pivots about the chosen time center. ``None`` (default) fits by least
         squares.
 
     Returns

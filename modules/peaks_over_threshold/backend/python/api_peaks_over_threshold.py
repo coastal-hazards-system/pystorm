@@ -12,7 +12,7 @@ A run executes the stages listed in ``config["stages"]`` (canonical order
 
   * The PRIMARY use is POT-only (``stages == ["pot"]``): POT runs directly on
     the user-provided ``input_csv``. This is the default when ``stages`` is
-    omitted, preserving the original single-purpose behaviour.
+    omitted, preserving the original single-purpose behavior.
   * The SECONDARY use is the upstream NTR pipeline: any of ``download``,
     ``detrend``, ``ntr`` build the POT input from NOAA data first; when ``pot``
     is also present the chain feeds straight into extraction. The chain runs

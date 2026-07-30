@@ -35,7 +35,8 @@ from probabilistic_simulation_technique.orchestrator import (
 
 _VALID_TARGETS = ("dwl", "ntr")
 # Keys consumed only by input resolution; not part of PSTConfig.
-_RESOLUTION_KEYS = ("input_mode", "pot_outputs_dir", "station_id",
+_RESOLUTION_KEYS = ("input_mode", "pot_outputs_dir", "pot_inputs_dir",
+                    "use_measured_record", "station_id",
                     "station_ids", "input_csvs", "targets", "target_ylabels")
 
 
@@ -72,6 +73,9 @@ def run(config) -> Union[PSTResult, Dict[str, PSTResult]]:
         ylabel = _ylabel_for(config, tag)
         if ylabel is not None:
             overrides["y_axis_label"] = ylabel
+        record = _resolve_record_csv(config, tag, station)
+        if record is not None:
+            overrides["record_csv"] = record
         print(f"[PST] === target '{tag}': {csv.name} ===")
         results[tag] = PSTOrchestrator(_as_pst_config(config, overrides)).run()
 
@@ -124,6 +128,27 @@ def _resolve_inputs(config: dict) -> List[Tuple[str, Path, Optional[str]]]:
         return resolved
 
     raise ValueError(f"input_mode must be 'station' or 'path'; got {mode!r}")
+
+
+
+def _resolve_record_csv(config: dict, tag: str, station):
+    """Locate the continuous series whose length is the effective record length.
+
+    The peaks were extracted from the POT module's processed series, so that
+    file - not the peak file - carries the exposure. Returns None when the
+    caller has already fixed the length, has named a series itself, or has
+    opted out, in which case the orchestrator falls back to events_per_year.
+    """
+    if not config.get("use_measured_record", False):
+        return None
+    if config.get("record_length_years") is not None or config.get("record_csv"):
+        return None
+    base = config.get("pot_inputs_dir")
+    if base is None or station is None:
+        return None
+    target = tag.split("_", 1)[0]              # "dwl_8518750" -> "dwl"
+    candidate = Path(base) / "processed" / station / f"{target}_{station}.csv"
+    return candidate if candidate.is_file() else None
 
 
 def _resolve_stations(config: dict) -> List[str]:

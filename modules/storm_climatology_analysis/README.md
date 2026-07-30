@@ -166,7 +166,7 @@ month-m curve is the annual curve with its rate axis scaled by
     f_m = SRR_m / SRR_all          (sum_m f_m = 1)
 
 so `AER_m(r) = f_m · AER_annual(r)`: a straight downward shift of `log10(f_m)` on a
-log-AER plot, with the response magnitudes unchanged and the MRI multiplied by
+log-AER plot, with the response magnitudes unchanged and the AER multiplied by
 `1/f_m`. The twelve monthly curves sum back to the annual curve at every magnitude.
 This assumes a month's storms share the full-year per-storm response distribution;
 when the seasonal intensity mix differs, weight per stratum using the per-stratum

@@ -197,7 +197,7 @@ can be compared cell-by-cell with the benchmark.
 Error (RMSE); the mean across nodes is reported as `mean_bias`,
 `mean_uncertainty`, `mean_rmse`.
 Per-AER-level biases (`bias_aer10`, `bias_aer100`, `bias_aer1000` - the AER
-hazard levels at MRI = 10, 100, 1000 yr, i.e. AER = 1/N) are also reported to
+hazard levels at AER = 1e-1, 1e-2, 1e-3 yr^-1) are also reported to
 highlight tail performance.
 
 ### 2.7 Quantile Bias Mapping (QBM) Post-Correction

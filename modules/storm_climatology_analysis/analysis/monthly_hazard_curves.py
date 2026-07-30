@@ -16,7 +16,7 @@ monthly hazard curve is the annual curve with its rate axis scaled,
     AER_m(r) = f_m * AER_annual(r),
 
 i.e. on a (magnitude, AER) plot the curve shifts straight down by log10(f_m), and
-the mean return interval (MRI = 1 / AER) is multiplied by 1 / f_m. The response
+the annual exceedance rate is multiplied by f_m. The response
 magnitudes are unchanged. Because sum_m f_m = 1, the twelve monthly curves sum back
 to the annual curve at every magnitude (a conservative decomposition).
 
@@ -185,8 +185,8 @@ def plot_curves(long_df: pd.DataFrame, value_col: str, crl_id: int, *,
 
     ax.set_yscale("log")
     ax.set_xlabel("Response magnitude")
-    ax.set_ylabel("Annual exceedance rate (1/yr)   [MRI = 1/AER]")
-    ax.set_title(f"PyStorm-SCA  Monthly hazard curves  -  CRL {crl_id}")
+    ax.set_ylabel("Annual Exceedance Rate (AER, yr$^{-1}$)")
+    ax.set_title(f"Monthly hazard curves  -  CRL {crl_id}  (PyStorm-SCA)")
     ax.legend(frameon=False, fontsize=8, ncol=2, loc="upper right")
     style_ax(ax)
     return save_figure(fig, Path(out_path), close=True)
@@ -222,8 +222,7 @@ def main(argv=None) -> int:
           f"{sum(fractions.values()):.6f}):")
     for m in MONTHS:
         f = fractions[m]
-        mri_mult = (1.0 / f) if f > 0 else float("inf")
-        print(f"        {m}: f={f:.6f}   AER x {f:.4g}   MRI x {mri_mult:.4g}")
+        print(f"        {m}: f={f:.6f}   AER x {f:.4g}")
 
     long_df = scale_to_monthly(hc, fractions)
     base = args.hc.stem

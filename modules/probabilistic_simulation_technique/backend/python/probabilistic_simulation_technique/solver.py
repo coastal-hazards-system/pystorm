@@ -19,9 +19,15 @@ import numpy as np
 try:
     from . import _pst  # type: ignore[attr-defined]
     CPP_KERNEL_AVAILABLE = True
-except ImportError:
+    CPP_KERNEL_IMPORT_ERROR = None
+except ImportError as exc:
+    # Retain the reason. A missing kernel is not an error (the pure-Python
+    # fallback is correct), but "built for the wrong interpreter" and "never
+    # built" are very different situations and the operator cannot tell them
+    # apart from a silent fallback.
     _pst = None
     CPP_KERNEL_AVAILABLE = False
+    CPP_KERNEL_IMPORT_ERROR = exc
 
 
 # Mapping from BootstrapConfig.distribution to the C++ NoiseKind enum value.

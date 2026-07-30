@@ -80,7 +80,7 @@ storms independently from the seasonal shape (an inhomogeneous Poisson process).
 **`within_year=True`**, the days of a year's storms are correlated by an **exchangeable
 Gaussian copula** that preserves **both** the annual count and the seasonal day-of-year
 marginal exactly; only the within-year inter-arrival gaps change. This is the
-*intra*-year analogue of `year_to_year` (the *inter*-year, count-level layer).
+*intra*-year analog of `year_to_year` (the *inter*-year, count-level layer).
 
 The strength `within_year_rho` in `(-1, 1)` defaults to `None` = **calibrated**
 (signed) from the historical within-year storm-day correlation: each selected storm's

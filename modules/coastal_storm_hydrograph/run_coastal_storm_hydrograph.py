@@ -22,7 +22,7 @@ The surge mode is the implemented method and is described below; the wave and
 surge_wave modes are defined slots that currently raise a clear NotImplementedError.
 
 For each coastal save point, the surge mode reads the synthetic-TC storm-surge time
-series (one CSV per save point, 15-min steps, metres above NAVD88; -99999 = dry) and
+series (one CSV per save point, 15-min steps, meters above NAVD88; -99999 = dry) and
 builds a UNIT (scalable) HYDROGRAPH: a single dimensionless surge shape, peak = 1,
 scaled by TWO parameters, a peak surge elevation and an equivalent width (a
 timescale), to reconstruct a hydrograph (double normalization).

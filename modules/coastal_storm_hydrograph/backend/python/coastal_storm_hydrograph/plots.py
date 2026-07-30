@@ -58,8 +58,8 @@ def plot_aligned_ensemble(uh: UnitHydrograph, out_path, *, lat=None, lon=None,
     fig, ax = plt.subplots(figsize=(8, 5))
     fig.subplots_adjust(left=0.10, right=0.99, top=0.92, bottom=0.11)
     loc = f"  ({lat:.4f}, {lon:.4f})" if lat is not None and lon is not None else ""
-    ax.set_title(f"PyStorm-CSH SP{uh.sp_id:05d} peak-aligned hydrographs (n={uh.n_storms})"
-                 f"{loc}", fontweight="bold")
+    ax.set_title(f"SP{uh.sp_id:05d} peak-aligned hydrographs (n={uh.n_storms})"
+                 f"{loc} (PyStorm-CSH)", fontweight="bold")
     order = np.argsort(peaks)
     for i in order:
         tau_i = uh.grid * uh.equiv_widths[i] if uh.dimensionless else uh.grid
@@ -93,7 +93,7 @@ def plot_save_point(uh: UnitHydrograph, out_path, *, lat=None, lon=None,
     fig, (ax1, ax2, ax3) = plt.subplots(3, 1, figsize=(8, 11))
     fig.subplots_adjust(left=0.11, right=0.97, top=0.95, bottom=0.06, hspace=0.30)
     loc = f"  ({lat:.4f}, {lon:.4f})" if lat is not None and lon is not None else ""
-    fig.suptitle(f"PyStorm-CSH save point SP{uh.sp_id:05d}{loc}", fontweight="bold")
+    fig.suptitle(f"Save point SP{uh.sp_id:05d}{loc} (PyStorm-CSH)", fontweight="bold")
 
     # Panel 1: canonical (double-normalized) unit hydrograph.
     if uh.stack is not None:

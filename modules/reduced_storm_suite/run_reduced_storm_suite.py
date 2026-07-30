@@ -431,13 +431,13 @@ CONFIG = {
 
     # ── α/β weighting ─────────────────────────────────────────────────
     # The joint feature matrix is  Z = [ α·X̃ | β·Ỹ_r ]  (X̃, Ỹ_r each
-    # standardised to unit variance first). α weights the TC-parameter
+    # standardized to unit variance first). α weights the TC-parameter
     # space, β the surge-response space. The α/β search ON/OFF switch
     # (AB_SWEEP) is at the END of the user options below; when the search
     # is OFF these fixed weights are used as-is.
     #
     # IMPORTANT - α = β does NOT make X and Y count equally. Selection uses
-    # Euclidean distance, which sums over ALL columns, and each standardised
+    # Euclidean distance, which sums over ALL columns, and each standardized
     # column carries ~1 unit of variance. So each block's pull on the
     # distance scales with how many columns it has:
     #     X block ≈ α² × 4                  (4 = number of x_select_columns)
@@ -482,7 +482,7 @@ CONFIG = {
     # Sweep k from k_min to k_max in steps of k_step; pick the smallest k
     # whose global HC RMSE ≤ rmse_threshold (units: m). If no k meets the
     # tolerance, argmin RMSE is selected and a warning is emitted.
-    # bias_report_aer = AER hazard levels to log nodal bias at, labelled by MRI
+    # bias_report_aer = AER hazard levels [yr^-1] to log nodal bias at
     #                   year N (so bias_aer1000 is the AER = 1/1000 level).
     "k_min":             20,
     "k_max":            300,

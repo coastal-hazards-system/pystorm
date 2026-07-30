@@ -110,7 +110,7 @@ class LCSConfig(BaseModel):
     # inhomogeneous Poisson process). When True (default), the days of a year's TCs are
     # correlated by an exchangeable Gaussian copula that preserves the annual count AND
     # the seasonal day-of-year marginal exactly (only the within-year inter-arrival
-    # gaps change). This is the INTRA-year analogue of the INTER-year correlation layer.
+    # gaps change). This is the INTRA-year analog of the INTER-year correlation layer.
     # within_year_rho is the strength in (-1, 1): positive bunches a year's storms into
     # a sub-seasonal window (clustering); negative spaces them out more than random
     # (within-season regularity). None (default) CALIBRATES it (signed) from the

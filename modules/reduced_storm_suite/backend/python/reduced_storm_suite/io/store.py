@@ -150,11 +150,11 @@ def read_store(path: Path) -> StoreData:
         #   NaN       node was NOT simulated for this storm (no calculation)
         # A storm whose ENTIRE row is NaN was never simulated anywhere - a
         # failed HPC run. Capture that mask NOW, on the raw values, before the
-        # -99999 -> NaN normalisation below; otherwise an all-dry (-99999)
-        # storm would be normalised to all-NaN and wrongly flagged as failed.
+        # -99999 -> NaN normalization below; otherwise an all-dry (-99999)
+        # storm would be normalized to all-NaN and wrongly flagged as failed.
         failed_storm = np.isnan(Y).all(axis=1)
 
-        # ADCIRC stores dry/inactive nodes as -99999.0; normalise to NaN so
+        # ADCIRC stores dry/inactive nodes as -99999.0; normalize to NaN so
         # downstream code uses a uniform missing-data marker instead of
         # relying on implicit "< 0" masks. Threshold of -9000 matches the
         # convention documented in data/inputs/processed/README.md.

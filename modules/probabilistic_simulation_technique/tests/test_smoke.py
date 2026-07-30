@@ -32,6 +32,7 @@ from probabilistic_simulation_technique.sampling import (
     BootstrapGenerator, select_gpd_threshold_qdo,
 )
 from probabilistic_simulation_technique.gpd_fit import fit_gpd_clipped
+from probabilistic_simulation_technique.postproc import HazardCurvePlotter
 
 
 # ---------------------------------------------------------------------------
@@ -411,3 +412,53 @@ def test_orchestrator_end_to_end(tmp_path, pot_csv):
     assert result.ensemble.shape[0] == 50
     assert result.aer_table.shape   == (22,)
     assert result.used_cpp_kernel == CPP_KERNEL_AVAILABLE
+
+
+def test_median_series_is_drawn_dashed_and_differs_from_the_mean(
+        tmp_path, pot_csv):
+    """The 50% curve is plotted, dashed, and is its own series.
+
+    Validates: (1) the gpd_median toggle reaches PlotSeriesConfig at all -
+    it was referenced by the launcher and the plotter while the model silently
+    dropped it, so the option could never be enabled; (2) the median is drawn
+    as a distinct dashed line; (3) it is not merely a copy of the published
+    mean, which is what makes it worth showing.
+    """
+    import matplotlib.pyplot as plt
+
+    # (1) the toggle exists and defaults on
+    assert PSTConfig.model_fields["plot_series"].default_factory().gpd_median
+
+    cfg = PSTConfig(input_csv=pot_csv, output_dir=tmp_path,
+                    plots_dir=tmp_path, record_length_years=100.0,
+                    num_simulations=200, random_seed=7)
+    result = PSTOrchestrator(cfg).run()
+
+    # (3) the median must actually differ from the mean somewhere on the tail
+    mean, med = result.hc_plot_boot_mean, result.hc_plot_boot_median
+    assert mean is not None and med is not None
+    ok = np.isfinite(mean) & np.isfinite(med)
+    assert ok.sum() > 10
+    assert np.max(np.abs(mean[ok] - med[ok])) > 1e-9, \
+        "median is identical to the mean; the series carries no information"
+
+    # (2) a dashed line labelled as the median is present in the figure
+    png = next(p for p in tmp_path.glob("*_pst_hc.png"))
+    assert png.stat().st_size > 0
+    fig = plt.figure()
+    try:
+        plotter = HazardCurvePlotter(fig.add_subplot(111))
+        aer = result.hc_plot_aer[result.hc_plot_aer < result.lambda_mu]
+        plotter.plot_hazard_curve(
+            gpd_curve=(aer, result.hc_plot_be[:aer.size]),
+            gpd_cb=(result.hc_plot_cb10[:aer.size], result.hc_plot_cb90[:aer.size]),
+            boot_mean=result.hc_plot_boot_mean[:aer.size],
+            boot_median=result.hc_plot_boot_median[:aer.size],
+            series={"gpd_median": True, "gpd_boot_mean": False},
+        )
+        dashed = [ln for ln in plotter.ax.get_lines()
+                  if "median" in (ln.get_label() or "").lower()]
+        assert dashed, "no median series in the figure"
+        assert dashed[0].get_linestyle() in ("--", "dashed")
+    finally:
+        plt.close(fig)

@@ -3,7 +3,7 @@
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
 
 The C++ kernel duplicates these algorithms; the Python copies here are used
-only when ``_pot`` is unavailable. Their numerical behaviour matches the C++
+only when ``_pot`` is unavailable. Their numerical behavior matches the C++
 implementation byte-for-byte on identical inputs.
 """
 

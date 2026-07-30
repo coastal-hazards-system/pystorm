@@ -34,7 +34,7 @@
  *  - Hydrograph: group consecutive exceedances whose time-gap to the previous
  *    exceedance is <= interevent_sec; take the per-group argmax.
  *  - PeakGap   : within a contiguous block of exceedances, drop any sample
- *    whose preceding neighbour is within interevent_sec AND has a larger
+ *    whose preceding neighbor is within interevent_sec AND has a larger
  *    value (the v1 sequential filter).
  *
  * Notes

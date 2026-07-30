@@ -6,6 +6,7 @@ Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.arm
 from .curve import (
     make_aer_grids,
     fit_gpd_ensemble,
+    fit_gpd_initial,
     assemble_hazard_curve,
     interpolate_to_table,
 )
@@ -13,6 +14,7 @@ from .curve import (
 __all__ = [
     "make_aer_grids",
     "fit_gpd_ensemble",
+    "fit_gpd_initial",
     "assemble_hazard_curve",
     "interpolate_to_table",
 ]

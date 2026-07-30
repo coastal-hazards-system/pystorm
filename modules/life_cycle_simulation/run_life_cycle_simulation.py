@@ -123,7 +123,7 @@ OVERDISPERSION = None
 # process). When True (default), the days of a year's storms are correlated by an exchangeable
 # Gaussian copula on the event days, so it preserves BOTH the annual count and the
 # seasonal day-of-year marginal exactly; only the within-year inter-arrival gaps
-# change. This is the INTRA-year analogue of YEAR_TO_YEAR (the INTER-year, count-level
+# change. This is the INTRA-year analog of YEAR_TO_YEAR (the INTER-year, count-level
 # layer).
 #   WITHIN_YEAR_RHO - day correlation in (-1, 1). Positive bunches a year's storms into
 #                     a sub-seasonal window (clustering, e.g. an MJO active phase);

@@ -122,8 +122,8 @@ def plot_crl_marginals(crl_id, bins, records, boot_extra, *, basin, out_dir) -> 
             ax.legend(frameon=False, fontsize=7, loc="lower right")
             style_ax(ax)
 
-    fig.suptitle(f"PyStorm-JDM  Marginal distributions  -  {basin.capitalize()} "
-                 f"CRL {int(crl_id):04d}", fontweight="bold")
+    fig.suptitle(f"Marginal distributions  -  {basin.capitalize()} "
+                 f"CRL {int(crl_id):04d} (PyStorm-JDM)", fontweight="bold")
     fig.tight_layout(rect=(0, 0, 1, 0.97))
     save_figure(fig, Path(out_dir) / f"CHS_{basin.capitalize()}_CRL_{int(crl_id):04d}.png",
                 close=True)
@@ -200,8 +200,8 @@ def plot_crl_copula(crl_id, bins, copula, *, basin, out_dir) -> int:
             ax.tick_params(labelsize=6)
 
     fig.suptitle(
-        f"PyStorm-JDM  Copula [Hd, Dp, Rmax, Vt]  -  {basin.capitalize()} "
-        f"CRL {int(crl_id):04d}\n(top: Gaussian rho per intensity;  "
+        f"Copula [Hd, Dp, Rmax, Vt]  -  {basin.capitalize()} "
+        f"CRL {int(crl_id):04d} (PyStorm-JDM)\n(top: Gaussian rho per intensity;  "
         f"bottom: All-bin pairs, tau/rho in the upper triangle)",
         fontsize=11, fontweight="bold")
     save_figure(fig, Path(out_dir) / f"CHS_{basin.capitalize()}_CRL_{int(crl_id):04d}.png",

@@ -108,7 +108,9 @@ RSS_SELECTION_DEFAULTS: dict = {
     "qbm_mode": "aer",
     "qbm_aer_mode": "631",
     "dsw_method": 3,
-    "bias_report_aer": [10, 100, 1000],   # AER levels (labelled by MRI year N; AER = 1/N)
+    # Annual exceedance rates [yr^-1] at which nodal bias is reported.
+    # These are AER values, not reciprocal-year labels: 1e-3 yr^-1, not 1000.
+    "bias_report_aer": [1e-1, 1e-2, 1e-3],
     "min_wet_storms": 2,
 
     # ── Reproducibility ───────────────────────────────────────────────────────

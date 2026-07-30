@@ -93,17 +93,18 @@ def _plot_hc_comparison(HC_recon, HC_bench, tbl_aer, node_indices, out_dir):
     nrows = (n + ncols - 1) // ncols
     fig, axes = plt.subplots(nrows, ncols,
                              figsize=(5 * ncols, 4 * nrows), squeeze=False)
-    fig.suptitle("PyStorm-RSS Reconstructed HC vs Benchmark", fontsize=13, fontweight="bold")
+    fig.suptitle("Reconstructed HC vs Benchmark (PyStorm-RSS)", fontsize=13, fontweight="bold")
 
-    mri = 1.0 / tbl_aer        # mean return interval (yr)
+
 
     for ax_idx, node in enumerate(node_indices):
         r, c = divmod(ax_idx, ncols)
         ax = axes[r][c]
-        ax.plot(mri, HC_bench[node, :], "k-",  lw=1.5, label="Benchmark")
-        ax.plot(mri, HC_recon[node, :], "r--", lw=1.5, label="Reconstructed")
+        ax.plot(tbl_aer, HC_bench[node, :], "k-",  lw=1.5, label="Benchmark")
+        ax.plot(tbl_aer, HC_recon[node, :], "r--", lw=1.5, label="Reconstructed")
         ax.set_xscale("log")
-        ax.set_xlabel("Mean Return Interval, MRI (yr)"); ax.set_ylabel("Surge (m)")
+        ax.set_xlim(ax.get_xlim()[::-1])   # frequent left, rare right
+        ax.set_xlabel("Annual Exceedance Rate (AER, yr$^{-1}$)"); ax.set_ylabel("Surge (m)")
         ax.set_title(f"Node {node}"); ax.grid(alpha=0.3)
         if ax_idx == 0:
             ax.legend(fontsize=8)

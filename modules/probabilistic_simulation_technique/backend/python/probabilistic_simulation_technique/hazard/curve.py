@@ -15,7 +15,7 @@ Public API
   fit_gpd_ensemble(boot_matrix, threshold, aer_plot, lambda_mu,
                    shape_clip_low, shape_clip_high)
       Fit a GPD per bootstrap column and evaluate the ICDF at aer_plot.
-      Returns (ensemble, gpd_be, gpd_cb10, gpd_cb90, aer_gpd_mask).
+      Returns (ensemble, gpd_mean, gpd_med, gpd_cb10, gpd_cb90, aer_gpd_mask).
 
   assemble_hazard_curve(aer_gpd, gpd_be, gpd_cb10, gpd_cb90,
                         aer_below_th, pot_below_th)
@@ -23,7 +23,8 @@ Public API
       hazard curve (aer, be, cb10, cb90).
 
   interpolate_to_table(aer_table, hc_aer, hc_be, hc_cb10, hc_cb90)
-      Log-AER interpolation of the merged curve onto the table grid.
+      Log-AER interpolation onto the reporting grid; nodes the curve cannot
+      cover stay NaN.
 """
 
 import warnings
@@ -35,10 +36,11 @@ from scipy.stats import genpareto
 from ..gpd_fit import fit_gpd_clipped
 
 
-# ── 22-AER reporting grid (mean return intervals 0.1 yr ... 1e6 yr) ────────
-_MEAN_RETURN_INTERVALS = np.array(
-    [0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500,
-     1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1e6],
+# ── 22-node reporting grid: annual exceedance rate [yr^-1] ────────────────
+# Ordered frequent to rare, spanning 10 yr^-1 down to 1e-6 yr^-1.
+_AER_TABLE = np.array(
+    [1e1, 5e0, 2e0, 1e0, 5e-1, 2e-1, 1e-1, 5e-2, 2e-2, 1e-2, 5e-3, 2e-3,
+     1e-3, 5e-4, 2e-4, 1e-4, 5e-5, 2e-5, 1e-5, 5e-6, 2e-6, 1e-6],
     dtype=np.float64,
 )
 
@@ -46,12 +48,14 @@ _MEAN_RETURN_INTERVALS = np.array(
 def make_aer_grids() -> Tuple[np.ndarray, np.ndarray]:
     """Return (aer_table, aer_plot).
 
-    aer_table : (22,) float64 - 1 / MRI (mean return interval); entries past
-                index 12 (>1e-3) are masked to NaN to suppress extrapolation.
+    aer_table : (22,) float64 - annual exceedance rate [yr^-1] from 10 down to
+                1e-6. Nodes rarer than 1e-3 are masked to NaN: the fitted curve
+                does not reach them, and a filled value there would
+                read as an estimate.
     aer_plot  : (361,) float64 - dense log-decade grid from 10 down to 1e-3.
     """
-    aer_table = 1.0 / _MEAN_RETURN_INTERVALS
-    aer_table[13:] = np.nan
+    aer_table = _AER_TABLE.copy()
+    aer_table[13:] = np.nan     # beyond the fitted span; see the docstring
 
     # Match the v1 sub-decade fill: 1/90 in log10, seven decades wide, trim to >=1e-3.
     d = 1 / 90
@@ -95,7 +99,8 @@ def fit_gpd_ensemble(
     -------
     ensemble       : (n_sims, n_aer_plot) float64; NaN where AER >= lambda_mu
                      (outside the GPD-valid band) or where a fit failed.
-    gpd_be         : (n_aer_gpd,) float64 mean across realizations
+    gpd_mean       : (n_aer_gpd,) float64 mean across realizations
+    gpd_median     : (n_aer_gpd,) float64 median across realizations
     gpd_cb10       : (n_aer_gpd,) float64 10th-percentile bound
     gpd_cb90       : (n_aer_gpd,) float64 90th-percentile bound
     aer_gpd_mask   : (n_aer_plot,) bool - True where aer_plot < lambda_mu
@@ -123,11 +128,50 @@ def fit_gpd_ensemble(
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", category=RuntimeWarning)
-        gpd_be   = np.nanmean(ensemble[:, aer_gpd_mask],       axis=0)
+        gpd_mean = np.nanmean(ensemble[:, aer_gpd_mask],       axis=0)
+        gpd_med  = np.nanmedian(ensemble[:, aer_gpd_mask],     axis=0)
         gpd_cb90 = np.nanpercentile(ensemble[:, aer_gpd_mask], 90, axis=0)
         gpd_cb10 = np.nanpercentile(ensemble[:, aer_gpd_mask], 10, axis=0)
 
-    return ensemble, gpd_be, gpd_cb10, gpd_cb90, aer_gpd_mask
+
+    return ensemble, gpd_mean, gpd_med, gpd_cb10, gpd_cb90, aer_gpd_mask
+
+
+def fit_gpd_initial(
+    exceedances:     np.ndarray,
+    threshold:       float,
+    aer_plot:        np.ndarray,
+    lambda_mu:       float,
+    shape_clip_low:  float,
+    shape_clip_high: float,
+    fit_method:      str = "mle",
+) -> Tuple[np.ndarray, float, float]:
+    """Hazard curve from ONE GPD fitted to the observed exceedances.
+
+    The INITIAL fit: a single GPD fitted to the exceedances as observed, before
+    any resampling. It depends only on the data and the selected location, so
+    it is deterministic - unlike the across-realization mean it does not move
+    with the random seed or the number of realizations.
+
+    Always computed and exported so it can be compared against the published
+    curve; published itself only when ``best_estimate = "initial"``. Note it is
+    computed from the OBSERVED sample while the confidence limits are the
+    spread over RESAMPLES, so nothing in that construction forces it to lie
+    inside its own interval.
+
+    Returns
+    -------
+    (curve, shape, scale)
+        ``curve`` is evaluated where ``aer_plot < lambda_mu``; ``shape`` and
+        ``scale`` are the fitted GPD parameters, reported for diagnostics.
+    """
+    mask = aer_plot < lambda_mu
+    shape, _loc, scale = fit_gpd_clipped(
+        exceedances, threshold, shape_clip_low, shape_clip_high,
+        method=fit_method)
+    curve = genpareto.ppf(1.0 - aer_plot[mask] / lambda_mu, shape,
+                          loc=threshold, scale=scale)
+    return curve, float(shape), float(scale)
 
 
 def assemble_hazard_curve(
@@ -157,10 +201,11 @@ def interpolate_to_table(
     hc_cb10:   np.ndarray,
     hc_cb90:   np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Interpolate the merged hazard curve onto the 22-AER table grid.
+    """Interpolate the merged hazard curve onto the 22-node reporting grid.
 
-    Interpolation is performed in log10(AER) space. Table entries that the
-    source curve cannot cover (NaN slots in ``aer_table``) remain NaN.
+    Interpolation is in log10(AER) space, where hazard curves are close to
+    linear. Nodes the source curve cannot cover (NaN slots in ``aer_table``)
+    stay NaN rather than being filled.
     """
     log_src  = np.log10(hc_aer)
     valid    = ~np.isnan(aer_table)

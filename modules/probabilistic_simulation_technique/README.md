@@ -1,6 +1,6 @@
 # probabilistic_simulation_technique
 
-*Probabilistic Simulation Technique (PST) for coastal hazard curves with bootstrap confidence bands.*
+*Probabilistic Simulation Technique (PST) for coastal hazard curves with conditional bootstrap confidence bands.*
 
 PyStorm module
 
@@ -24,12 +24,25 @@ Notation: μ = GPD location, ξ = shape, σ = scale.
 
 ### 1. Population rate
 
-With `n_pot` peaks over a record of `record_length` years, the base rate is
-λ_u = n_pot / record_length (events per year). `record_length` is taken from
-`RECORD_LENGTH_YEARS`, or auto-derived as n_pot / `EVENTS_PER_YEAR`. The POT
-module trims each output to exactly `EVENTS_PER_YEAR × effective_duration` peaks,
-so the auto value recovers the effective duration. Keep `EVENTS_PER_YEAR` equal
-to the POT target rate.
+With `n_pot` peaks over an **effective record length** of `record_length`
+years, the base rate is λ_u = n_pot / record_length [yr⁻¹].
+
+The effective record length is the time step times the count of **valid
+(non-NaN) samples** in the continuous series the peaks were drawn from,
+converted to years. Gaps are excluded deliberately: hours the gauge did not
+record are not exposure, so a raw start-to-end span would overstate it (at
+8518750, 102.1 yr raw versus 98.47 yr effective).
+
+It is resolved by this precedence:
+
+1. `RECORD_LENGTH_YEARS` - used as-is.
+2. `USE_MEASURED_RECORD = True` (default) - **measured** from the POT module's
+   processed series, found automatically per station. Recommended: it observes
+   the exposure rather than assuming it.
+3. `EVENTS_PER_YEAR` - legacy fallback, n_pot / `EVENTS_PER_YEAR`. Valid only
+   if that equals the rate POT trimmed to, which PST cannot verify from its
+   inputs; a mismatch rescales every AER silently, so the run warns when it
+   lands here.
 
 ### 2. Empirical AER
 
@@ -104,15 +117,15 @@ the exceedances descending-sorted (x₁ ≥ x₂ ≥ ... ≥ xₙ), each realiza
    ("gaussian" truncated normal or "uniform") on `BOOTSTRAP_TRUNCATION`;
 3. sorts the realization descending.
 
-A GPD is fit to each realization. The best estimate is the across-realization
-mean; the confidence band is the 10th and 90th percentiles. `RANDOM_SEED` makes
+A GPD is fit to each realization; the 10th and 90th percentiles of the
+resulting ensemble form the band. `RANDOM_SEED` makes
 the ensemble reproducible; more realizations give smoother bounds.
 
 ### 6. Hazard-curve assembly
 
 The GPD tail (AER < λ_μ) is spliced onto the empirical bulk (AER ≥ λ_μ) and
 interpolated in log-AER onto a fixed 22-point reporting grid spanning AER from 10
-down to 1e-6 per year. (Mean return interval MRI = 1 / AER; PST reports in AER
+down to 1e-6 yr^-1. (PST reports in AER
 throughout.)
 
 ## Inputs
@@ -129,6 +142,45 @@ throughout.)
 
 CLI batch in path mode: pass one or more POT CSV paths as positional arguments.
 
+
+### What the confidence band covers
+
+Only the exceedance **magnitudes** above the selected location are resampled.
+Held fixed are the location itself, the exceedance count, the rate, the
+effective record length, the empirical bulk, and the threshold-selection
+method. The band is therefore **conditional**: it answers "given this threshold
+and this event rate, how well is the tail magnitude distribution determined."
+
+Two consequences follow, and both are intended rather than defects. The band is
+**narrower** than a full repeated-sampling interval, because several
+uncertainty sources are excluded. And it is **exactly zero width in the
+empirical bulk**, because nothing there is resampled.
+
+### Published best estimate
+
+`BEST_ESTIMATE = "initial"` publishes one GPD fitted to the observed
+exceedances. It depends only on the data and the selected location, so it is
+deterministic - it does not shift with the random seed or the number of
+realizations. That matters when the realization count is chosen adaptively,
+since otherwise two runs of the same node could publish different values.
+
+`"bootstrap_mean"` publishes the across-realization mean instead. That quantity
+estimates the *expected estimator* rather than the target, inherits any bias
+the smoothing kernel introduces, and moves with the seed (measured at 2 to 4 cm
+at AER 2e-3 on real stations). It is retained for comparison.
+
+Both curves, and the bootstrap median, are always written to
+`<base>_pst_hc_be_plt.csv`; their separation from the published estimate
+measures estimator bias. `PLOT_SERIES` can draw the mean and median on the
+figure (both off by default).
+
+### Reporting grid
+
+The grid runs from 10 down to 1e-6 yr^-1, but the fit only supports rates down
+to 1e-3. Nodes rarer than that are reported as **NaN**: there is nothing past
+the fitted span to support a number, and a held or extrapolated value would
+read as an estimate.
+
 ## Outputs
 
 Data files go to `data/outputs/<station>/` (path mode: `data/outputs/`); plots go
@@ -137,8 +189,8 @@ to the shared `data/outputs/plots/`.
 | File | Contents |
 |------|----------|
 | `<base>_pst.csv` | bootstrap GPD ensemble on the dense AER grid |
-| `<base>_pst_hc_be_tbl.csv` | best estimate on the 22-AER reporting grid |
-| `<base>_pst_hc_cb_tbl.csv` | 10th and 90th confidence bounds on the 22-AER grid |
+| `<base>_pst_hc_be_tbl.csv` | best estimate on the 22-node grid (NaN beyond AER 1e-3) |
+| `<base>_pst_hc_cb_tbl.csv` | 10th/90th CLs on the 22-node grid (NaN beyond AER 1e-3) |
 | `<base>_pst_hc_be_plt.csv` | best estimate on the dense plotting grid |
 | `<base>_pst_hc_cb_plt.csv` | confidence band on the dense plotting grid |
 | `<base>_pst_hc.png` | hazard-curve plot (empirical points, GPD mean and band, μ cross) |
@@ -249,7 +301,6 @@ inputs and runs PST on each. The module is self-contained.
 | MAD | Median Absolute Deviation |
 | MLE | Maximum Likelihood Estimation |
 | MoM | Method of Moments |
-| MRI | Mean Return Interval (MRI = 1 / AER) |
 | MRL | Mean Residual Life |
 | POT | Peaks Over Threshold |
 | PST | Probabilistic Simulation Technique |

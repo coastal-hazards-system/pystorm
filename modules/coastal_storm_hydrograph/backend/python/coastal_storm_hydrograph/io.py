@@ -3,7 +3,7 @@
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
 
 Reads the CTXS (Coastal Texas Study) save-point metadata and the per-save-point synthetic-TC surge
-matrices. Surge values are water-surface elevation in metres above NAVD88, with
+matrices. Surge values are water-surface elevation in meters above NAVD88, with
 ``-99999`` meaning the point is DRY (water below ground) and trailing ``NaN`` being
 padding (storms of unequal length). Ground elevation above NAVD88 is ``-depth``
 (the staID depth column is positive-down).

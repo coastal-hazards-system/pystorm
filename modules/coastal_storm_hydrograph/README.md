@@ -36,7 +36,7 @@ The Coastal Texas Study (CTXS) save-point dataset near Galveston, TX (the delive
   column is **positive-down**, so ground elevation above NAVD88 is `-depth`.
 - **`CTXCS_TP_SYN_Tides_0_SLC_0_surge_SP#####.csv`** - one file per save point;
   each column is one synthetic TC's surge time series (water-surface elevation,
-  **metres above NAVD88**), rows are **15-min** steps. `-99999` = **dry** (water
+  **meters above NAVD88**), rows are **15-min** steps. `-99999` = **dry** (water
   below the point's ground); trailing `NaN` = padding (storms of unequal length).
 - **`CTXCS_TP_SYN_Tides_0_SLC_0_time.csv`** - matching timestamps (used only to
   confirm the 15-min step).

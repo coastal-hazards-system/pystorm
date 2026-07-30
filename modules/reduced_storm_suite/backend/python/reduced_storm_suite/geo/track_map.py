@@ -5,9 +5,9 @@ Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.arm
 Renders a single PNG with:
   (a) OSM tile basemap
   (b) bounding box rectangle
-  (c) all store nodes  (light grey)
+  (c) all store nodes  (light gray)
   (d) nodes within the bounding box  (red)
-  (e) all TC tracks  (thin grey)
+  (e) all TC tracks  (thin gray)
   (f) TC tracks within the radial filter  (colored)
   (g) radial distance circle around the bbox centroid
 """
@@ -188,9 +188,9 @@ def plot_bbox_map(
     ax.set_xlabel("Longitude (°E)")
     ax.set_ylabel("Latitude (°N)")
     ax.set_title(
-        f"PyStorm-RSS Bounding-Box Filter — "
+        f"Bounding-Box Filter — "
         f"{len(bbox_node_lats)} nodes, "
-        f"{len(storm_indices_near)} storms (within {max_dist_km:.0f} km)",
+        f"{len(storm_indices_near)} storms (within {max_dist_km:.0f} km) (PyStorm-RSS)",
         fontsize=12, fontweight="bold",
     )
     ax.legend(loc="upper left", fontsize=8, framealpha=0.8)

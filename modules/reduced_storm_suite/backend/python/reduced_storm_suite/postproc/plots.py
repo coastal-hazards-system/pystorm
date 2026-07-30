@@ -25,7 +25,7 @@ def plot_growth_history(history, cfg, out_dir):
     k_v   = df["k"].values
     nrows = 2 if do_hc else 1
     fig, axes = plt.subplots(nrows, 3, figsize=(16, 5 * nrows))
-    fig.suptitle("PyStorm-RSS Growth Loop — All Metrics vs Subset Size k",
+    fig.suptitle("Growth Loop — All Metrics vs Subset Size k (PyStorm-RSS)",
                  fontsize=13, fontweight="bold")
     if nrows == 1:
         axes = axes[np.newaxis, :]
@@ -57,7 +57,7 @@ def plot_growth_history(history, cfg, out_dir):
     if do_hc:
         ax = axes[1, 0]
         ax.plot(k_v, df["mean_bias"], "o-", color=PURPLE, lw=2)
-        ax.axhline(0, color="grey", lw=0.8, ls=":")
+        ax.axhline(0, color="gray", lw=0.8, ls=":")
         ax.set(xlabel="k", ylabel="Mean Bias  (m)", title="HC Mean Bias vs Benchmark")
         ax.grid(alpha=0.3)
 
@@ -175,7 +175,7 @@ def plot_pca_yspace(
                    linewidths=0.8, zorder=4)
 
     ax.set(xlabel="PC 1", ylabel="PC 2")
-    ax.set_title(f"PyStorm-RSS {title or 'Y-space PCA — PC 1 vs PC 2'}",
+    ax.set_title(f"{title or 'Y-space PCA — PC 1 vs PC 2'} (PyStorm-RSS)",
                  fontsize=12, fontweight="bold")
     ax.grid(alpha=0.3)
 
@@ -265,7 +265,7 @@ def plot_tc_splom(
 
     fig, axes = plt.subplots(n, n, figsize=(3 * n, 3 * n),
                              gridspec_kw={"hspace": 0.05, "wspace": 0.05})
-    fig.suptitle(f"PyStorm-RSS {title}",fontsize=14, fontweight="bold", y=1.01)
+    fig.suptitle(f"{title} (PyStorm-RSS)",fontsize=14, fontweight="bold", y=1.01)
 
     for row in range(n):
         for col in range(n):
@@ -379,7 +379,7 @@ def _plot_hc_grid(
     nrows = (n_nodes + ncols - 1) // ncols
     fig, axes = plt.subplots(nrows, ncols,
                              figsize=(5 * ncols, 4 * nrows), squeeze=False)
-    fig.suptitle(f"PyStorm-RSS {title}",fontsize=13, fontweight="bold", y=1.02)
+    fig.suptitle(f"{title} (PyStorm-RSS)",fontsize=13, fontweight="bold", y=1.02)
 
     for ax_idx, node in enumerate(nodes):
         r, c = divmod(ax_idx, ncols)
@@ -493,7 +493,7 @@ def plot_hc_qbm(
     nrows = (n_nodes + ncols - 1) // ncols
     fig, axes = plt.subplots(nrows, ncols,
                              figsize=(5 * ncols, 4 * nrows), squeeze=False)
-    fig.suptitle(f"PyStorm-RSS HC Comparison -- Benchmark vs DSW vs {title_suffix}",
+    fig.suptitle(f"HC Comparison -- Benchmark vs DSW vs {title_suffix} (PyStorm-RSS)",
                  fontsize=13, fontweight="bold", y=1.02)
 
     for ax_idx, node in enumerate(nodes):

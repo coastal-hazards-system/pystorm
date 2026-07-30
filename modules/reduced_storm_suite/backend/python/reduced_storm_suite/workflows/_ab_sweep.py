@@ -10,7 +10,7 @@ execution does not change numerics.
 Two execution modes:
   - ``workers <= 1`` runs sequentially in-process (no spawn overhead).
   - ``workers > 1`` uses ``ProcessPoolExecutor`` with module-level globals
-    initialised once per worker to avoid re-pickling Y / HC_bench per job.
+    initialized once per worker to avoid re-pickling Y / HC_bench per job.
 """
 
 from __future__ import annotations

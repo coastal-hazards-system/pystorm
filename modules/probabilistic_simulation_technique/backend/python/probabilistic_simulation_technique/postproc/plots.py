@@ -21,6 +21,7 @@ from pathlib import Path
 from typing  import Optional, Tuple
 
 import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
 import numpy as np
 
 
@@ -43,6 +44,15 @@ _C = {
     "spine":   INK,
     "muted":   MUTED,
 }
+
+
+def _on2(series, name: str) -> bool:
+    """Toggle lookup defaulting to OFF (for opt-in diagnostic series)."""
+    if series is None:
+        return False
+    if isinstance(series, dict):
+        return bool(series.get(name, False))
+    return bool(getattr(series, name, False))
 
 
 def _on(series, name: str) -> bool:
@@ -81,6 +91,8 @@ class HazardCurvePlotter:
         gpd_cb:          Optional[Tuple[np.ndarray, np.ndarray]] = None,
         gpd_threshold:   Optional[float]                         = None,
         threshold_aer:   Optional[float]                         = None,
+        boot_mean:       Optional[np.ndarray]                    = None,
+        boot_median:     Optional[np.ndarray]                    = None,
         series=None,
         ylabel:        str                                     = "Response Magnitude",
         output_path:   Optional[Path]                          = None,
@@ -118,10 +130,25 @@ class HazardCurvePlotter:
         if gpd_curve is not None and _on(series, "gpd_mean"):
             aer_gpd, resp_gpd = gpd_curve
             self.ax.plot(aer_gpd, resp_gpd, color=_C["gpd"], linewidth=2.2,
-                         zorder=4, label="GPD mean")
+                         zorder=4, label="GPD Best Estimate (BE)")
+
+        # Ensemble summaries: diagnostics, off unless asked for. Their gap from
+        # the published estimate is estimator bias; for the mean it also moves
+        # with the seed.
+        if boot_mean is not None and gpd_curve is not None and _on2(series, "gpd_boot_mean"):
+            self.ax.plot(gpd_curve[0], boot_mean, color=_C["gpd"], linewidth=1.3,
+                         linestyle=":", alpha=0.85, zorder=4,
+                         label="GPD mean")
+        if boot_median is not None and gpd_curve is not None and _on2(series, "gpd_median"):
+            self.ax.plot(gpd_curve[0], boot_median, color=_C["gpd"], linewidth=1.3,
+                         linestyle="--", alpha=0.85, zorder=4,
+                         label="GPD median (50% CL)")
 
         if gpd_cb is not None and gpd_curve is not None and _on(series, "gpd_cl"):
             cb10, cb90 = gpd_cb
+            # "Conditional": the band resamples exceedance MAGNITUDES only. The
+            # threshold, exceedance count, rate, record length, and empirical
+            # bulk are all held fixed, so it is not a total-uncertainty band.
             self.ax.fill_between(gpd_curve[0], cb10, cb90, color=_C["band"],
                                  linewidth=0, zorder=1,
                                  label="GPD 10–90% CLs")
@@ -140,7 +167,7 @@ class HazardCurvePlotter:
         self.ax.set_xticks([1e-3, 1e-2, 1e-1, 1, 10])
         self.ax.set_xlabel("Annual Exceedance Rate (AER, yr⁻¹)", fontsize=12)
         self.ax.set_ylabel(ylabel, fontsize=12)
-        self.ax.set_title("PyStorm-PST Probabilistic Simulation Technique (PST)",
+        self.ax.set_title("Probabilistic Simulation Technique (PyStorm-PST)",
                           fontsize=13, fontweight="bold")
         style_ax(self.ax)
         self.ax.grid(True, which="both", color=_C["grid"], linewidth=0.6, alpha=0.7)
@@ -194,13 +221,17 @@ def _plot_mrl_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> N
 
     # (1) mean-excess curve + the fitted line from μ* upward.
     a0.plot(u, e, "-o", color=_C["shape"], ms=3.5, lw=1.4, label="mean excess e(u)")
-    a0.axvspan(qdo.band_lo, qdo.band_hi, label="selection band", **band_kw)
+    # Legend entry ONLY - a real axvspan here would be the SECOND band drawn on
+    # this axis (the loop above already drew one on all four), and because the
+    # span is semi-transparent the two would composite to a darker shade than
+    # the other subplots. Use a zero-area proxy patch instead.
+    a0.add_patch(Rectangle((0, 0), 0, 0, label="selection band", **band_kw))
     fitmask = u >= ustar
     a0.plot(u[fitmask], A * u[fitmask] + B, color=_C["gpd"], lw=1.8,
             label=f"WLS fit (A={A:+.3f} → ξ={A/(1+A):+.3f})")
     a0.plot([], [], **sel_kw, label=f"selected μ* = {ustar:.3f}")
     a0.set_ylabel(f"mean excess e(u)")
-    a0.set_title("PyStorm-PST automated mean-residual-life (μ) selection [mrl]",
+    a0.set_title("Automated mean-residual-life (μ) selection [mrl] (PyStorm-PST)",
                  fontsize=12, fontweight="bold")
     style_ax(a0)
     leg = a0.legend(fontsize=8, frameon=True, framealpha=0.95, edgecolor=_C["grid"])
@@ -260,11 +291,15 @@ def _plot_gof_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> N
     # (1) EDF statistic vs critical value; not-rejected = stat <= crit (shaded).
     a0.plot(mu, stat, "-o", color=_C["gpd"], ms=4, lw=1.6, label=f"{stt} statistic")
     a0.plot(mu, crit, "-",  color=_C["above"], lw=1.6, label=f"critical ({stt}, α={alpha:g})")
-    a0.axvspan(qdo.band_lo, qdo.band_hi, label="selection band", **band_kw)
+    # Legend entry ONLY - a real axvspan here would be the SECOND band drawn on
+    # this axis (the loop above already drew one on all four), and because the
+    # span is semi-transparent the two would composite to a darker shade than
+    # the other subplots. Use a zero-area proxy patch instead.
+    a0.add_patch(Rectangle((0, 0), 0, 0, label="selection band", **band_kw))
     a0.plot([], [], **acc_kw, label="not rejected (stat ≤ crit)")
     a0.plot([], [], **sel_kw, label=f"selected μ* = {qdo.best_threshold:.3f}")
     a0.set_ylabel(f"{stt} GoF statistic")
-    a0.set_title("PyStorm-PST GoF failure-to-reject (μ) selection [gof]",
+    a0.set_title("GoF failure-to-reject (μ) selection [gof] (PyStorm-PST)",
                  fontsize=12, fontweight="bold")
     style_ax(a0)
     leg = a0.legend(fontsize=8, frameon=True, framealpha=0.95, edgecolor=_C["grid"])
@@ -305,7 +340,7 @@ def plot_qdo_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> No
       3. robust ξ-dispersion(μ) - the stability signal (↓ = flatter).
       4. # exceedances(μ) - data richness, with the selectability floor.
 
-    Shaded: the selection band (cyan) and the EXCLUDED region (grey) - sparse
+    Shaded: the selection band (cyan) and the EXCLUDED region (gray) - sparse
     (< floor exceedances) always, plus ξ pinned at the lower clip for the
     "stability" method (which guards against it).
 
@@ -357,7 +392,11 @@ def plot_qdo_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> No
     # (1) WMSE - the gate for "wmse" (draw accept tolerance), diagnostic for "stability".
     wmse_lbl = "WMSE (diagnostic only)" if is_stab else "WMSE"
     a0.plot(mu, qdo.wmse, "-o", color=_C["gpd"], ms=4, lw=1.6, label=wmse_lbl)
-    a0.axvspan(qdo.band_lo, qdo.band_hi, label="selection band", **band_kw)
+    # Legend entry ONLY - a real axvspan here would be the SECOND band drawn on
+    # this axis (the loop above already drew one on all four), and because the
+    # span is semi-transparent the two would composite to a darker shade than
+    # the other subplots. Use a zero-area proxy patch instead.
+    a0.add_patch(Rectangle((0, 0), 0, 0, label="selection band", **band_kw))
     a0.plot([], [], **excl_kw,
             label="excluded (sparse" + (" / lower-clip)" if is_stab else ")"))
     a0.plot([], [], **sel_kw,
@@ -371,8 +410,8 @@ def plot_qdo_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> No
             a0.axhline(ceiling, color=_C["above"], linestyle="--", linewidth=1.3,
                        zorder=3, label=f"accept ceiling ({tol:.0%} of floor→robust-max)")
     a0.set_ylabel("WMSE")
-    a0.set_title("PyStorm-PST QDO GPD-location (μ) selection diagnostics  "
-                 f"[{method}]", fontsize=12, fontweight="bold")
+    a0.set_title("QDO GPD-location (μ) selection diagnostics  "
+                 f"[{method}] (PyStorm-PST)", fontsize=12, fontweight="bold")
     style_ax(a0)
     leg = a0.legend(fontsize=8, frameon=True, framealpha=0.95, edgecolor=_C["grid"])
     leg.get_frame().set_linewidth(0.8)
@@ -409,11 +448,31 @@ def plot_qdo_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> No
     leg2.get_frame().set_linewidth(0.8)
 
     # (4) Exceedance count, with the minimum-exceedance selectability floor.
-    a3.plot(mu, qdo.n_exceed, "-o", color=_C["count"], ms=4, lw=1.6)
+    #
+    # The candidate grid stops at the exceedance floor, so on its own this panel
+    # would end there and give no sense of how much tail is left above the
+    # selected mu. Continue the curve over the POT values BEYOND the top
+    # candidate (open markers, no fits are computed there) so the reader can see
+    # the actual number of peaks above the selection band.
+    a3.plot(mu, qdo.n_exceed, "-o", color=_C["count"], ms=4, lw=1.6,
+            label="candidates")
+    tail_mu = np.asarray(getattr(qdo, "tail_mu", np.empty(0)), dtype=float)
+    tail_ne = np.asarray(getattr(qdo, "tail_n_exceed", np.empty(0)), dtype=float)
+    if tail_mu.size:
+        # Join to the last candidate so the curve is continuous.
+        jx = np.concatenate(([mu[-1]], tail_mu))
+        jy = np.concatenate(([qdo.n_exceed[-1]], tail_ne))
+        a3.plot(jx, jy, "-", color=_C["count"], lw=1.2, alpha=0.55)
+        a3.plot(tail_mu, tail_ne, "o", mfc="none", ms=4,
+                mec=_C["count"], mew=1.2, alpha=0.9,
+                label=f"POT above the top candidate ({tail_mu.size})")
+        for ax in (a0, a1, a2, a3):
+            ax.set_xlim(min(mu[0], tail_mu.min()) - 0.01,
+                        max(mu[-1], tail_mu.max()) + 0.01)
     if floor and floor > 0:
         a3.axhline(floor, color=_C["muted"], linestyle=":", linewidth=1.3,
                    label=f"min exceedances = {floor}")
-        a3.legend(fontsize=8, frameon=True, framealpha=0.95, edgecolor=_C["grid"])
+    a3.legend(fontsize=8, frameon=True, framealpha=0.95, edgecolor=_C["grid"])
     a3.set_ylabel("# exceedances > μ")
     a3.set_xlabel(f"GPD location μ candidate  ({ylabel})", fontsize=11)
     style_ax(a3)

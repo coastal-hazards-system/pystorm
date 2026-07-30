@@ -103,8 +103,8 @@ def _plot_count_refs(ax, counts: np.ndarray, lam: float, k: np.ndarray) -> None:
 
 
 def _suptitle(fig, subtitle: str, name: str) -> None:
-    """Brand the figure: PyStorm-LCS prefix on the top-level title (comment std 4.6)."""
-    fig.suptitle(f"PyStorm-LCS  {subtitle}  -  {name}", fontweight="bold")
+    """Brand the figure: "(PyStorm-LCS)" on the top-level title (comment std 4.6)."""
+    fig.suptitle(f"{subtitle}  -  {name}  (PyStorm-LCS)", fontweight="bold")
 
 
 # ---------------------------------------------------------------------------

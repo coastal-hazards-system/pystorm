@@ -415,8 +415,16 @@ are fine; keep one prefix per module.
 ### 4.6 Plot and figure titles
 
 A figure's top-level title (a `suptitle`, or the single main `set_title` of a
-single-axes figure) begins with the module brand prefix `PyStorm-<ACRONYM>` (e.g.
-`PyStorm-POT`, `PyStorm-RSS`, `PyStorm-CSH`), where `<ACRONYM>` is the module's.
+single-axes figure) carries the module brand as a TRAILING parenthetical,
+`(PyStorm-<ACRONYM>)`, after the descriptive title:
+
+```
+Probabilistic Simulation Technique (PyStorm-PST)
+Peaks Over Threshold (PyStorm-POT)
+```
+
+The descriptive text leads so the reader sees what the figure shows first; the
+brand and module identity follow in the parenthetical.
 Subplot / panel titles and legend titles take NO prefix; they stay descriptive
 (`Coverage of Y-space`, `Station 8771013`, `Node 12`, `TC Intensity`). Em/en dashes
 are allowed inside title strings (4.4); the brand prefix itself is hyphenated.
@@ -460,7 +468,7 @@ are allowed inside title strings (4.4); the brand prefix itself is hyphenated.
 | Tier 3 divider | `# ── label ──` | `// ── label ──` |
 | Public docstring | `"""Summary."""` + `Returns` | `/** Summary. */` + `@return` |
 | Trailing comment | `value,   # meaning` | `value;   // meaning` |
-| Figure title | `set_title(f"PyStorm-<ACR> ...")` | same |
+| Figure title | `set_title(f"... (PyStorm-<ACR>)")` | same |
 | Separator | hyphen ` - ` | hyphen ` - ` |
 
 ---
