@@ -1,0 +1,40 @@
+[build-system]
+requires      = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name            = "wind_speed_metamodel"
+version         = "0.1.0"
+description     = "Gaussian-process metamodel predicting maximum sustained wind (vmax) from track predictors [lat, lon, pmin_hpa, trans_kmh, heading_deg], self-trained on the pre-augmented NHC HURDAT2 best track."
+readme          = "README.md"
+requires-python = ">=3.10"
+authors = [
+  {name = "Norberto C. Nadal-Caraballo, PhD", email = "norberto.c.nadal-caraballo@usace.army.mil"},
+]
+license = {text = "Public domain (U.S. Government work, 17 U.S.C. 105)"}
+dependencies = [
+  "numpy>=1.24",
+  "pandas>=2.0",
+  "scipy>=1.10",
+  "pyproj>=3.4",
+  "pydantic>=2.0",
+]
+
+[project.optional-dependencies]
+speed = [
+  "pybind11>=2.10",   # build the optional C++ correlation kernel (_gpm)
+]
+dev = [
+  "pybind11>=2.10",
+  "pytest>=7.4",
+]
+
+[project.scripts]
+pystorm-wsm = "run_wind_speed_metamodel:main"
+
+[tool.setuptools]
+py-modules = ["api_wind_speed_metamodel", "run_wind_speed_metamodel"]
+
+[tool.setuptools.packages.find]
+where    = ["backend/python"]
+include  = ["wind_speed_metamodel*"]

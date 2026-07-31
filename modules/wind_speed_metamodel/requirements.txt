@@ -1,0 +1,5 @@
+# Dependencies are defined in pyproject.toml. Install with:
+#   pip install -e .[dev]
+# For the optional C++ correlation kernel:
+#   pip install -e .[speed]
+-e .[dev]

@@ -1,0 +1,40 @@
+# CyHAN engine manifest - wind_speed_metamodel
+# GP metamodel of maximum sustained wind (vmax) from five track predictors.
+
+[module]
+name        = "wind_speed_metamodel"
+version     = "0.1.0"
+launcher    = "run_wind_speed_metamodel.py"
+entry       = "backend/python/api_wind_speed_metamodel.py:run"
+engine      = "cpp-optional"   # NumPy-only by default; optional _gpm C++ correlation kernel
+
+[pipeline]
+# Linear pass: parse the pre-augmented HURDAT record, fit the surrogate, deploy.
+order   = ["load", "features", "train", "predict"]
+load    = "parse the raw NHC HURDAT2 best track into tidy fixes with derived motion columns, BEFORE any augmentation (io.load_training_frame -> parser.HURDAT2)"
+features = "response = vmax_kmh; features = [lat, lon, pmin_hpa, trans_kmh, sin Hd, cos Hd] (features.vmax_features)"
+train   = "universal-kriging GP with a wind-pressure physical mean, self-trained on observed fixes; cached by settings+data signature (metamodel.train_vmax)"
+predict = "read the deployment CSV of the five inputs, predict vmax_kmh, clamp+round, write CSV (metamodel.predict_vmax)"
+
+[inputs]
+# Response and predictors.
+predictors = ["lat", "lon", "pmin_hpa", "trans_kmh", "heading_deg"]
+response   = "vmax_kmh"
+train_data = "data/inputs/hurdat2-<start>-<end>-<stamp>.txt  (or the sibling augmented_hurricane_database data/inputs)"
+deploy_csv = "data/inputs/<inputs>.csv  (columns: lat, lon, pmin_hpa, trans_kmh, heading_deg)"
+
+[parameters]
+mode          = "both"       # "train" | "predict" | "both"
+basin         = "atlantic"   # training-source basin
+vecchia       = true         # NNGP solver (else exact full GP)
+physical_mean = true         # wind-pressure kriging trend
+max_support   = 8000
+n_neighbors   = 30
+n_cal         = 4000
+n_lhs         = 250
+seed          = 0
+
+[outputs]
+predictions = "data/outputs/wsm_predictions_<basin>.csv"     # inputs + vmax_kmh
+metrics     = "data/outputs/wsm_vmax_<basin>_metrics.json"   # LOOCV skill + settings
+model       = "data/models/<basin>_vmax_<sig>.npz"           # cached trained GP

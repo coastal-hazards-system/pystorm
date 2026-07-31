@@ -1,0 +1,26 @@
+# Raw HURDAT2 training files and generated outputs (reproducible, not versioned)
+hurdat2-*.txt
+data/inputs/*.txt
+data/outputs/*.csv
+data/outputs/*.json
+
+# Trained GP-metamodel cache (reproducible, not versioned)
+data/models/*.npz
+
+# Keep the empty data dirs and the shipped sample input tracked
+!data/inputs/.gitkeep
+!data/outputs/.gitkeep
+!data/models/.gitkeep
+!data/inputs/sample_inputs.csv
+
+# Compiled C++ engine artifacts (built locally per machine via build.py)
+*.pyd
+*.so
+*.dylib
+*.o
+backend/engines/cpp/_build/
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/
