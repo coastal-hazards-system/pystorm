@@ -112,14 +112,28 @@ def download_noaa_wl_data(
 
 
 def _session_with_retries(max_retries: int, backoff_factor: float) -> requests.Session:
-    """A requests Session that auto-retries on 429/5xx (incl. 504)."""
+    """A requests Session that auto-retries on 403/429/5xx (incl. 504).
+
+    403 is in the retry list deliberately. The NOAA endpoint answers a sustained
+    request burst with 403 Forbidden rather than 429, so a long per-year sweep
+    can start refusing part way through even though the station and product are
+    valid. Treating it as permanent loses a whole product silently; treating it
+    as transient recovers it under the same backoff as a 5xx.
+    """
     session = requests.Session()
+    # Identify the client. The default python-requests agent is a common target
+    # for throttling on public APIs.
+    session.headers.update({
+        "User-Agent": "PyStorm/peaks_over_threshold (coastal hazard analysis)",
+        "Accept": "text/csv,*/*",
+    })
     retry = Retry(
         total=max_retries, connect=max_retries, read=max_retries, status=max_retries,
         backoff_factor=backoff_factor,
-        status_forcelist=(429, 500, 502, 503, 504),
+        status_forcelist=(403, 429, 500, 502, 503, 504),
         allowed_methods=frozenset(["GET"]),
         raise_on_status=False,
+        respect_retry_after_header=True,
     )
     adapter = HTTPAdapter(max_retries=retry)
     session.mount("https://", adapter)

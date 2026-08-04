@@ -111,7 +111,7 @@ DATA = ROOT / "data"
 #   Full chain example:  ["download", "detrend", "ntr", "pot"]
 #   Already downloaded:  ["detrend", "ntr", "pot"]
 #STAGES = ["download", "detrend", "ntr", "pot"]
-STAGES = ["detrend", "ntr", "pot"]
+STAGES = ["download", "detrend", "ntr", "pot"]
 
 # ── PRIMARY: POT on an existing time-series CSV ─────────────────────────────
 # Used when STAGES do not build the input upstream. When the chain runs the
@@ -134,7 +134,8 @@ STEP_SIZE              = 0.01          # percentile increment per scan step (sma
 # ── SECONDARY: NOAA → NTR pipeline (only used by download/detrend/ntr) ──────
 # One or more NOAA stations. The chain runs once per station, with per-station
 # data folders derived automatically under data/ (raw, processed, outputs).
-STATION_IDS    = ["8518750", "8651370", "8724580", "8761724", "8771450"]    # e.g. ["8518750", "8531680", "8534720"]
+# e.g. ["8518750", "8651370", "8726520", "8761724", "8771450", "9755371"]
+STATION_IDS = ["8518750", "8651370", "8726520", "8761724", "8771450", "9755371"]
 START_YEAR     = 1900
 END_YEAR       = 2026
 DATUM          = "MSL"          # NOAA vertical datum (MSL, MLLW, MHHW, …)
@@ -156,8 +157,12 @@ DETREND_METHOD = "midpoint"     # "midpoint" (NTDE-centered) or "ordinary"
 #    end year with per-station start years.)
 #NTDE_START     = 1983
 #NTDE_END       = 2001
-NTDE_START = [1983, 1983, 1983, 2012.42, 1983]
-NTDE_END   = [2001, 2001, 2001, 2016,    2001]
+
+#              8518750  8651370  8726520  8761724   8771450  9755371
+#              Battery  Duck     St.Pete  GrandIsle Galvestn SanJuan
+#              NA       SA       GoM      LA        TX       PR
+NTDE_START = [1983,    1983,    1983,    2012.42,  1983,    1983]
+NTDE_END   = [2001,    2001,    2001,    2016,     2001,    2001]
 
 # Sea-level slope override (value-units/yr, e.g. +0.0048 m/yr). By default the
 # detrend stage FITS the slope from each record; set this to impose a known

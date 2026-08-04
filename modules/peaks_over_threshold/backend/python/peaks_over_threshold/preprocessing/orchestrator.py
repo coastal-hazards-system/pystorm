@@ -79,6 +79,18 @@ class PreprocessOrchestrator:
                 datum=cfg.datum, time_zone=cfg.time_zone, units=cfg.download_units,
                 interval=cfg.tide_interval,   # "h" → hourly tide, matches the WL grid
             )
+            # A product that returned nothing is a run failure, not something to
+            # carry forward as None and crash on several stages later.
+            missing = [name for name, path in
+                       (("observed water level", res.raw_wl_csv),
+                        ("tide predictions",     res.raw_tide_csv)) if path is None]
+            if missing:
+                raise RuntimeError(
+                    f"station {sid}: NOAA download returned no usable data for "
+                    + " and ".join(missing)
+                    + ". Check the station id and that the product exists for it; "
+                      "if the log shows repeated 403 responses the endpoint was "
+                      "throttling, and re-running will usually succeed.")
 
         wl_detrended_df: Optional[pd.DataFrame] = None
 
