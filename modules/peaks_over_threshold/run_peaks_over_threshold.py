@@ -158,13 +158,15 @@ DETREND_METHOD = "midpoint"     # "midpoint" (NTDE-centered) or "ordinary"
 #NTDE_START     = 1983
 #NTDE_END       = 2001
 
-#              8518750  8651370  8726520  8761724   8771450  9755371
-#              Battery  Duck     St.Pete  GrandIsle Galvestn SanJuan
-#              NA       SA       GoM      LA        TX       PR
+# e.g.         8518750  8651370  8726520  8761724   8771450   9755371
+#              Battery  Duck     St.Pete  GrandIsle Galveston SanJuan
+#              NA       SA       GoM      LA        TX        PR
+# NTDE_START = [1983,    1983,    1983,    2012.42,  1983,    1983]
+# NTDE_END   = [2001,    2001,    2001,    2016,     2001,    2001]
 NTDE_START = [1983,    1983,    1983,    2012.42,  1983,    1983]
 NTDE_END   = [2001,    2001,    2001,    2016,     2001,    2001]
 
-# Sea-level slope override (value-units/yr, e.g. +0.0048 m/yr). By default the
+# Sea-level slope override (value-units/yr, e.g. +0.0048 m/yr). By default, the
 # detrend stage FITS the slope from each record; set this to impose a known
 # slope instead. Same scalar-or-per-station rule as NTDE:
 #   None                       → fit the slope from data for every station.
