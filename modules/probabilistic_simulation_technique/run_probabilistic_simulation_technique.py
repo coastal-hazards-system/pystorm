@@ -203,10 +203,10 @@ INPUT_MODE = "station"
 INPUT_CSV = Path(r"C:\path\to\your_pot_file_pot.csv")
 
 # Option "station": one or more NOAA stations (batch processing).
-# e.g.          Battery    Duck       St.Pete    GrandIsle  Galveston  SanJuan
+# e.g.          Battery    Duck       Dauphin    GrandIsle  Galveston  SanJuan
 #               NA         SA         GoM        LA         TX         PR
-#             ["8518750", "8651370", "8726520", "8761724", "8771450", "9755371"]
-STATION_IDS = ["8518750", "8651370", "8726520", "8761724", "8771450", "9755371"]
+#             ["8518750", "8651370", "8735180", "8761724", "8771450", "9755371"]
+STATION_IDS = ["8518750", "8651370", "8735180", "8761724", "8771450", "9755371"]
 PST_TARGETS = "both"          # "dwl", "ntr", or "both"
 
 

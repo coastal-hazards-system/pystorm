@@ -134,8 +134,8 @@ STEP_SIZE              = 0.01          # percentile increment per scan step (sma
 # ── SECONDARY: NOAA → NTR pipeline (only used by download/detrend/ntr) ──────
 # One or more NOAA stations. The chain runs once per station, with per-station
 # data folders derived automatically under data/ (raw, processed, outputs).
-# e.g. ["8518750", "8651370", "8726520", "8761724", "8771450", "9755371"]
-STATION_IDS = ["8518750", "8651370", "8726520", "8761724", "8771450", "9755371"]
+# e.g. ["8518750", "8651370", "8735180", "8761724", "8771450", "9755371"]
+STATION_IDS = ["8518750", "8651370", "8735180", "8761724", "8771450", "9755371"]
 START_YEAR     = 1900
 END_YEAR       = 2026
 DATUM          = "MSL"          # NOAA vertical datum (MSL, MLLW, MHHW, …)
@@ -158,9 +158,9 @@ DETREND_METHOD = "midpoint"     # "midpoint" (NTDE-centered) or "ordinary"
 #NTDE_START     = 1983
 #NTDE_END       = 2001
 
-# e.g.         8518750  8651370  8726520  8761724   8771450   9755371
-#              Battery  Duck     St.Pete  GrandIsle Galveston SanJuan
-#              NA       SA       GoM      LA        TX        PR
+# e.g.          8518750  8651370  8735180  8761724   8771450   9755371
+#               Battery  Duck     Dauphin  GrandIsle Galveston SanJuan
+#               NA       SA       GoM      LA        TX        PR
 # NTDE_START = [1983,    1983,    1983,    2012.42,  1983,    1983]
 # NTDE_END   = [2001,    2001,    2001,    2016,     2001,    2001]
 NTDE_START = [1983,    1983,    1983,    2012.42,  1983,    1983]
