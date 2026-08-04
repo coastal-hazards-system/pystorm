@@ -68,6 +68,9 @@ def run(config) -> Union[PSTResult, Dict[str, PSTResult]]:
         # the shared plots_dir (data/outputs/plots) for every run.
         if station and base_out is not None:
             overrides["output_dir"] = Path(base_out) / station
+        # Figure-title subject, e.g. "8761724 (dwl)" (station mode only).
+        if station:
+            overrides["title_tag"] = f"{station} ({tag.split('_', 1)[0]})"
         # Record length is resolved in the orchestrator (auto = n_pot /
         # events_per_year) - no water-level file needed here.
         ylabel = _ylabel_for(config, tag)

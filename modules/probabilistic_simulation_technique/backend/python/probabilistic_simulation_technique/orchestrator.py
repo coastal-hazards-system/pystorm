@@ -339,6 +339,7 @@ class PSTOrchestrator:
             plots_dir     = cfg.plots_dir,
             ylabel        = cfg.y_axis_label,
             series        = cfg.plot_series,
+            title_tag     = cfg.title_tag,
         )
 
         # QDO GPD-location selection diagnostics (visual QA of Step 3).
@@ -393,6 +394,7 @@ class PSTOrchestrator:
         plots_dir:     Path,
         ylabel:        str,
         series,
+        title_tag:     str = "",
         gpd_boot_mean:   np.ndarray = None,
         gpd_median: np.ndarray = None,
     ) -> None:
@@ -413,6 +415,7 @@ class PSTOrchestrator:
             boot_median     = gpd_median,
             series          = series,
             ylabel          = ylabel,
+            title_tag       = title_tag,
             output_path     = out_path,
         )
         plt.close(fig)

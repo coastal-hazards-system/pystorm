@@ -95,6 +95,7 @@ class HazardCurvePlotter:
         boot_median:     Optional[np.ndarray]                    = None,
         series=None,
         ylabel:        str                                     = "Response Magnitude",
+        title_tag:     str                                     = "",
         output_path:   Optional[Path]                          = None,
     ) -> None:
         """Render the hazard curve. See module docstring for the series.
@@ -113,6 +114,9 @@ class HazardCurvePlotter:
             Per-series toggles; missing entries default to on.
         ylabel : str
             Y-axis label.
+        title_tag : str
+            Optional subject appended to the title after an em dash, e.g.
+            ``"8761724 (dwl)"``. Empty leaves the base title unchanged.
         output_path : pathlib.Path or None
             If given, the figure is saved at 150 DPI.
         """
@@ -151,7 +155,7 @@ class HazardCurvePlotter:
             # bulk are all held fixed, so it is not a total-uncertainty band.
             self.ax.fill_between(gpd_curve[0], cb10, cb90, color=_C["band"],
                                  linewidth=0, zorder=1,
-                                 label="GPD 10–90% CLs")
+                                 label="GPD 80% CI [10%, 90%]")
 
         if gpd_threshold is not None and _on(series, "gpd_threshold"):
             self.ax.axhline(gpd_threshold, linestyle="--", color=_C["mu"],
@@ -167,8 +171,10 @@ class HazardCurvePlotter:
         self.ax.set_xticks([1e-3, 1e-2, 1e-1, 1, 10])
         self.ax.set_xlabel("Annual Exceedance Rate (AER, yr⁻¹)", fontsize=12)
         self.ax.set_ylabel(ylabel, fontsize=12)
-        self.ax.set_title("Probabilistic Simulation Technique (PyStorm-PST)",
-                          fontsize=13, fontweight="bold")
+        suffix = f" — {title_tag}" if title_tag else ""
+        self.ax.set_title(
+            f"Probabilistic Simulation Technique (PyStorm-PST){suffix}",
+            fontsize=13, fontweight="bold")
         style_ax(self.ax)
         self.ax.grid(True, which="both", color=_C["grid"], linewidth=0.6, alpha=0.7)
         leg = self.ax.legend(frameon=True, framealpha=0.95, edgecolor=_C["grid"],

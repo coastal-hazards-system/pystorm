@@ -156,6 +156,7 @@ class PSTConfig(BaseModel):
 
     # ── Plotting ───────────────────────────────────────────────────────────
     y_axis_label: str = "Response Magnitude"
+    title_tag:    str = ""                     # e.g. "8761724 (dwl)", appended to the figure title
     plot_series:  PlotSeriesConfig = Field(default_factory=PlotSeriesConfig)
     plot_threshold_diagnostics: bool = True   # render the QDO μ-selection plot
 
