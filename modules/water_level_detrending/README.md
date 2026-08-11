@@ -114,7 +114,7 @@ established (Grand Isle 8761724, San Juan 9755371).
 
 The offsets themselves are NOAA's, not ours: the tidal datums (MSL, MLLW,
 MHHW) come from their tidal analysis of the gauge record over the NTDE, and
-NAVD88 from geodetic levelling to the station bench marks. All are published
+NAVD88 from geodetic leveling to the station bench marks. All are published
 relative to the station datum (STND = 0), so a conversion is the difference
 of two published elevations.
 

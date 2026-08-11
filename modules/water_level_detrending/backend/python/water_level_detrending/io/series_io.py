@@ -39,7 +39,7 @@ _PYSTORM_KEY = b"pystorm"
 UNIT_LABELS = {"metric": "m", "english": "ft"}
 UNIT_TOKENS = {v: k for k, v in UNIT_LABELS.items()}
 
-# Exact length conversions from metres.
+# Exact length conversions from meters.
 _M_TO = {"m": 1.0, "ft": 1.0 / 0.3048}
 
 # Metadata scalars carried in the series' own length units (per year for the

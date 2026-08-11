@@ -38,7 +38,7 @@ class SeasonalTrendFit:
     """Converged CO-OPS 053 trend fit for one station record.
 
     Slopes are in value-units per year (m/yr for metric NOAA inputs); the
-    ``*_mm`` convenience fields assume metres and report mm/yr.
+    ``*_mm`` convenience fields assume meters and report mm/yr.
     """
     slope:            float               # b-hat, converged GLS (units/yr)
     slope_ols:        float               # b-hat from the plain OLS pass
@@ -64,7 +64,7 @@ class SeasonalTrendFit:
 
     @property
     def slope_mm(self) -> float:
-        """Trend in mm/yr, VALID ONLY when the fitted series is in metres.
+        """Trend in mm/yr, VALID ONLY when the fitted series is in meters.
 
         The fit carries no unit metadata, so this is a convenience for the
         metric case. For a series in other units, convert from ``slope``

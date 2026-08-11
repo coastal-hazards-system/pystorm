@@ -82,7 +82,7 @@ def datum_label(datum: str) -> str:
 
 
 def fetch_station_datums(station_id: str, timeout: float = 30.0) -> dict:
-    """Published datum elevations for one station, in metres above station datum.
+    """Published datum elevations for one station, in meters above station datum.
 
     Returns ``{"epoch": <str>, "units": "meters", "values": {name: elevation}}``
     with names as NOAA publishes them (MLLW, MSL, MHHW, NAVD88, ...). The

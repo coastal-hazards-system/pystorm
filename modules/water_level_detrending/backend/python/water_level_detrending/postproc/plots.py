@@ -153,11 +153,11 @@ def plot_detrend(
     ax.plot(trend["datetime"], level + trend["value"], lw=2.0, linestyle="--",
             color=PALETTE["trend"], label="Sea-level trend")
     # Datum verification, drawn rather than asserted: the line sits at the
-    # series' MEASURED mean over the tidal epoch, labelled with the value the
+    # series' MEASURED mean over the tidal epoch, labeled with the value the
     # datum implies (0 on MSL, the published separation otherwise). The two
     # agreeing is the epoch-datum check of Step 9. Note the detrended series
     # is NOT zero-mean over the record - detrending removes the slope without
-    # re-levelling, so the series stays anchored at t0.
+    # re-leveling, so the series stays anchored at t0.
     datum_name = str(units).split(",")[-1].strip() if "," in str(units) else "datum"
     unit_name  = str(units).split(",")[0].strip()
     if epoch_mean is not None and np.isfinite(epoch_mean):

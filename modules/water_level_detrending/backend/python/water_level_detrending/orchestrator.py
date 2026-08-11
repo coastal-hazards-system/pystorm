@@ -368,13 +368,13 @@ class WLDOrchestrator:
     def _to_mm(self, value_per_year: float) -> float:
         """Convert a rate in the SERIES' units to mm/yr.
 
-        ``SeasonalTrendFit.slope_mm`` assumes metres, so anything reported in
+        ``SeasonalTrendFit.slope_mm`` assumes meters, so anything reported in
         mm must pass through here - a foot-referenced series would otherwise
         be published as mm/yr while carrying ft/yr x 1000.
         """
         unit = getattr(self, "_units_label", "m")
-        metres = value_per_year * 0.3048 if unit == "ft" else value_per_year
-        return metres * 1000.0
+        meters = value_per_year * 0.3048 if unit == "ft" else value_per_year
+        return meters * 1000.0
 
     def _fmt_slope(self, slope_per_year: float, signed: bool = True) -> str:
         """Slope display text: mm/yr for metric series, units/yr otherwise."""
@@ -517,7 +517,7 @@ class WLDOrchestrator:
         if fit is not None:
             report["fit"] = {
                 # All mm/yr figures pass through _to_mm so a non-metric series
-                # is converted rather than mislabelled.
+                # is converted rather than mislabeled.
                 "slope_mm_per_yr":      self._to_mm(fit.slope),
                 "ci95_halfwidth_mm":    self._to_mm(fit.ci_halfwidth),
                 "ci95_mm":              [self._to_mm(fit.slope - fit.ci_halfwidth),

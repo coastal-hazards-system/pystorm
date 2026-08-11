@@ -67,7 +67,7 @@ def fetch_published_trend(station_id: str, timeout: float = 30.0) -> dict:
 
 
 def fetch_published_monthly_means(station_id: str, timeout: float = 60.0) -> "pd.DataFrame":
-    """NOAA's official monthly mean MSL series for one station (metres).
+    """NOAA's official monthly mean MSL series for one station (meters).
 
     Returns a table compatible with ``trend.fit_seasonal_trend``: columns
     ``year, month, t, mean, complete`` (every published month counts as
