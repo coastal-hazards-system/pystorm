@@ -159,11 +159,12 @@ def plot_detrend(
     # is NOT zero-mean over the record - detrending removes the slope without
     # re-levelling, so the series stays anchored at t0.
     datum_name = str(units).split(",")[-1].strip() if "," in str(units) else "datum"
+    unit_name  = str(units).split(",")[0].strip()
     if epoch_mean is not None and np.isfinite(epoch_mean):
         span = (f"{_fmt_year(ntde_range[0])}–{_fmt_year(ntde_range[1])} "
                 if ntde_range is not None else "")
         ax.axhline(epoch_mean, color=PALETTE["ref"], linestyle="--", lw=1,
-                   label=f"{span}mean: {epoch_mean:+.3f}")
+                   label=f"{span}mean: {epoch_mean:+.3f} {unit_name}")
     else:
         ax.axhline(0, color=PALETTE["ref"], linestyle="--", lw=1,
                    label=f"0 = {datum_name}")

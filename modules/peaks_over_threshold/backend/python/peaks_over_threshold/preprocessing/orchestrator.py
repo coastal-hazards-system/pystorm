@@ -251,7 +251,7 @@ class PreprocessOrchestrator:
         if epoch_mean is not None and np.isfinite(epoch_mean):
             ax.axhline(epoch_mean, color=PALETTE["ref"], linestyle="--", linewidth=1,
                        label=f"{_fmt_year(ntde_range[0])}-{_fmt_year(ntde_range[1])} "
-                             f"mean: {epoch_mean:+.3f}")
+                             f"mean: {epoch_mean:+.3f} {str(units).split(',')[0].strip()}")
         else:
             ax.axhline(0, color=PALETTE["ref"], linestyle="--", linewidth=1,
                        label="0 = datum")
