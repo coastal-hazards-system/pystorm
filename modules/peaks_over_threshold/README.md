@@ -27,9 +27,9 @@ build the POT input from NOAA data.
 
 | Stage | Produces |
 |-------|----------|
-| `download` | `data/inputs/raw/<station>/water_level_*.csv`, `tide_prediction_*.csv` (hourly NOAA pulls) |
-| `detrend` | `data/inputs/processed/<station>/dwl_<station>.csv` (detrended water level) and `trend_<station>.csv` |
-| `ntr` | `data/inputs/processed/<station>/ntr_<station>.csv` (non-tidal residual) |
+| `download` | `water_level_detrending/data/inputs/raw/<station>/water_level_*.parquet`, `tide_prediction_*.parquet` (hourly NOAA pulls into the WLD raw store; datum/units metadata embedded, legacy CSVs readable) |
+| `detrend` | `data/inputs/processed/<station>/dwl_<station>_<unit>_<datum>.parquet` (detrended water level) and `trend_<station>_<unit>_<datum>.parquet` |
+| `ntr` | `data/inputs/processed/<station>/ntr_<station>_<unit>_<datum>.parquet` (non-tidal residual) |
 | `pot` | `data/outputs/<station>/{dwl,ntr}_<station>_pot.csv` (declustered peaks) and plots |
 
 With `pot` in a chain, peaks are extracted from both processed series (`dwl` and
@@ -40,13 +40,17 @@ astronomical tide on the same grid (tide is downloaded with `interval=h`). The
 tide aligns exactly on matched hours and interpolates only to fill a missing
 tide hour.
 
-**Detrending** removes a linear sea-level trend by least squares. `midpoint`
-centers time on the National Tidal Datum Epoch (NTDE) midpoint, matching NOAA
-datum convention; `ordinary` centers on the record mean. The slope is fitted
-from the record or imposed with `DETREND_SLOPE`. NTDE and slope can be set per
-station: a single value applies to every station, or a list parallel to
-`STATION_IDS` gives one value each. NTDE years may be fractional (for example,
-2012.42).
+**Detrending** removes the relative sea-level trend. The trend engines live in
+the sibling `water_level_detrending` (WLD) module: the slope is fitted per
+NOAA CO-OPS 053 (monthly means with a 28-valid-day floor, trend plus 12
+seasonal constants, Cochrane-Orcutt AR(1) GLS), or imposed with
+`DETREND_SLOPE`. The subtracted line is pivoted at
+t0 = the National Tidal Datum Epoch (NTDE) center, per CO-OPS 053, so the
+detrended series stays on the epoch datum. NTDE and slope can be set per station: a single value
+applies to every station, or a list parallel to `STATION_IDS` gives one value
+each. NTDE years may be fractional (for example, 2012.42). Run WLD directly
+for the full trend deliverable (b with its 95% CI, diagnostics, and the NOAA
+published-trend check).
 
 ## Method
 

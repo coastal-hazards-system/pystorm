@@ -18,6 +18,7 @@ dependencies = [
   "matplotlib>=3.7",
   "pydantic>=2.0",
   "requests>=2.28",
+  "pyarrow>=15.0",   # Parquet series (water-level chain native format)
 ]
 
 [project.optional-dependencies]

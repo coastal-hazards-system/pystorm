@@ -88,9 +88,12 @@ class PreprocessConfig(BaseModel):
     processed_dir: Path
     plots_dir:     Path
 
-    # ── Download (NOAA Tides & Currents) ───────────────────────────────────
+    # ── Download (NOAA Tides & Currents; engine lives in the WLD module) ───
     start_year:     int  = Field(default=1900)
     end_year:       int  = Field(default=2025)
+    # Requested vertical datum ("MSL", "NAVD88", ...). Resolved per gauge:
+    # where it is not established, that gauge falls back to MSL (both the
+    # water level and the tide, so NTR stays datum-consistent).
     datum:          str  = "MSL"
     time_zone:      str  = "GMT"
     download_units: str  = "metric"      # NOAA API units: "metric" or "english"
@@ -101,13 +104,13 @@ class PreprocessConfig(BaseModel):
     wl_value_col:   str = "Water Level"
     tide_value_col: str = "Prediction"
 
-    # ── Detrend ────────────────────────────────────────────────────────────
-    detrend_method: Literal["midpoint", "ordinary"] = "midpoint"
+    # ── Detrend (engines live in the water_level_detrending module) ────────
+    # The trend is pivoted at t0 = the NTDE center (CO-OPS 053).
     # NTDE bounds may be fractional calendar years (e.g. 2012.42).
     ntde_start:     float = 2012
     ntde_end:       float = 2016
     # Override the fitted sea-level slope (value-units/yr, e.g. +0.0048 m/yr).
-    # None → fit the slope from the record by least squares (default).
+    # None → fit the slope from the record per CO-OPS 053 (WLD monthly GLS).
     detrend_slope:  Optional[float] = None
 
     # ── Display ────────────────────────────────────────────────────────────

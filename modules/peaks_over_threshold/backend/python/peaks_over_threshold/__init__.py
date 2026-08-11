@@ -11,16 +11,15 @@ package is its expanded, multi-file realization. Submodules:
   solver        thin _pot binding wrapper (CyHAN v2.2 §4.1 binding role)
   sampling      iterative threshold search (C++ kernel + Python fallback)
   segmentation  hydrograph / peak-gap event segmenters (pure-Python fallback)
-  preprocessing NOAA download, detrending, NTR estimation (upstream chain)
+  preprocessing NTR estimation (upstream chain); the download and detrend
+                stages point to the water_level_detrending (WLD) module
   postproc      time-series + peaks diagnostic plotter
   io            CSV reader for input time series, writers for module outputs
 """
 
 from .config       import POTConfig, PreprocessConfig
 from .orchestrator import POTOrchestrator, POTResult
-from .preprocessing import (
-    download_noaa_wl_data, detrend_time_series, estimate_ntr,
-)
+from .preprocessing import estimate_ntr
 from .preprocessing.orchestrator import PreprocessOrchestrator, PreprocessResult
 from .solver       import CPP_KERNEL_AVAILABLE
 
@@ -31,8 +30,6 @@ __all__ = [
     "POTResult",
     "PreprocessOrchestrator",
     "PreprocessResult",
-    "download_noaa_wl_data",
-    "detrend_time_series",
     "estimate_ntr",
     "CPP_KERNEL_AVAILABLE",
 ]

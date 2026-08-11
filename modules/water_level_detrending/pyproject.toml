@@ -1,0 +1,38 @@
+[build-system]
+requires      = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name            = "water_level_detrending"
+version         = "0.1.0"
+description     = "Water Level Detrending (WLD): NOAA CO-OPS 053 sea-level trend fit and trend removal."
+readme          = "README.md"
+requires-python = ">=3.10"
+authors = [
+  {name = "Norberto C. Nadal-Caraballo, PhD", email = "norberto.c.nadal-caraballo@usace.army.mil"},
+]
+license = {text = "Public domain (U.S. Government work, 17 U.S.C. §105)"}
+dependencies = [
+  "numpy>=1.24",
+  "pandas>=2.0",
+  "scipy>=1.10",
+  "matplotlib>=3.7",
+  "pydantic>=2.0",
+  "requests>=2.28",
+  "pyarrow>=15.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=7.4",      # test-time
+]
+
+[project.scripts]
+pystorm-wld = "run_water_level_detrending:main"
+
+[tool.setuptools]
+py-modules = ["api_water_level_detrending", "run_water_level_detrending"]
+
+[tool.setuptools.packages.find]
+where    = ["backend/python"]
+include  = ["water_level_detrending*"]

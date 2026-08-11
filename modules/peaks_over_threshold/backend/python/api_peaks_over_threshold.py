@@ -117,9 +117,9 @@ def _run_chain(config, stages) -> PipelineResult:
         # detrended water level (dwl_*_pot.csv) and the NTR (ntr_*_pot.csv).
         targets = []
         if "detrend" in stages:
-            targets.append(("dwl", pre.detrended_csv, "Water Level"))
+            targets.append(("dwl", pre.detrended_path, "Water Level"))
         if "ntr" in stages:
-            targets.append(("ntr", pre.ntr_csv, "NTR"))
+            targets.append(("ntr", pre.ntr_path, "NTR"))
         if not targets:                      # e.g. stages=["download","pot"]
             cfg_input = config.get("input_csv") if isinstance(config, dict) else None
             targets.append(("input", cfg_input, config.get("value_col", "NTR")
@@ -173,7 +173,11 @@ def _station_config(config: dict, station: str, data_dir: Optional[Path],
         if key in config:
             cfg[key] = _per_station(config, key, idx, n_stations)
     if data_dir is not None:
-        cfg["raw_dir"]       = data_dir / "inputs" / "raw" / station
+        # Raw gauge data lives in the WLD module's managed store (POT points
+        # to WLD, never the reverse); processed/output files stay POT-local.
+        raw_store = Path(config["raw_store"]) if config.get("raw_store") \
+            else data_dir / "inputs" / "raw"
+        cfg["raw_dir"]       = raw_store / station
         cfg["processed_dir"] = data_dir / "inputs" / "processed" / station
         cfg["output_dir"]    = data_dir / "outputs" / station       # data files, per station
         cfg["plots_dir"]     = data_dir / "outputs" / "plots"        # plots, shared

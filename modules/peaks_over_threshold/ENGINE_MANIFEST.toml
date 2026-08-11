@@ -25,18 +25,21 @@ entry             = "api_peaks_over_threshold:run"
 [stages]
 # Selectable via config["stages"]; canonical execution order. Default ["pot"].
 order             = ["download", "detrend", "ntr", "pot"]
-download          = "fetch NOAA water level + tide prediction CSVs (preprocessing.noaa_download)"
-detrend           = "remove linear sea-level trend from water level (preprocessing.detrend)"
+download          = "fetch NOAA water level + tide CSVs, datum-aware (water_level_detrending io.noaa_download)"
+detrend           = "remove sea-level trend from water level (water_level_detrending module, CO-OPS 053)"
 ntr               = "NTR = detrended water level - interpolated tide (preprocessing.ntr)"
 pot               = "extract peaks over threshold (orchestrator.POTOrchestrator)"
 
 [outputs]
 # Preprocessing chain (per-gauge); paths set by the launcher. All lower case.
-raw_water_level   = "data/inputs/raw/<station>/water_level_<station>.csv"
-raw_tide          = "data/inputs/raw/<station>/tide_prediction_<station>.csv"
-detrended_csv     = "data/inputs/processed/<station>/dwl_<station>.csv"
-trend_csv         = "data/inputs/processed/<station>/trend_<station>.csv"
-ntr_csv           = "data/inputs/processed/<station>/ntr_<station>.csv"
+# Series are Parquet with embedded datum/units/provenance metadata (legacy
+# CSV downloads remain readable). Raw gauge files live in the WLD module's
+# managed store (POT points to WLD, never the reverse).
+raw_water_level   = "../water_level_detrending/data/inputs/raw/<station>/water_level_<station>.parquet"
+raw_tide          = "../water_level_detrending/data/inputs/raw/<station>/tide_prediction_<station>.parquet"
+detrended_parquet = "data/inputs/processed/<station>/dwl_<station>_<unit>_<datum>.parquet"
+trend_parquet     = "data/inputs/processed/<station>/trend_<station>_<unit>_<datum>.parquet"
+ntr_parquet       = "data/inputs/processed/<station>/ntr_<station>_<unit>_<datum>.parquet"
 # POT extraction - the chain runs POT on BOTH processed series.
 dwl_peaks_csv     = "data/outputs/<station>/dwl_<station>_pot.csv"
 ntr_peaks_csv     = "data/outputs/<station>/ntr_<station>_pot.csv"

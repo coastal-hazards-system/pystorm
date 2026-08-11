@@ -1,0 +1,50 @@
+# CyHAN v2.2 - structured manifest for the WLD module.
+#
+# Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
+
+[module]
+name              = "water_level_detrending"
+short_tag         = "wld"
+cyhan_version     = "v2.2"
+launcher          = "run_water_level_detrending.py"
+orchestrator      = "backend/python/api_water_level_detrending.py"
+python_package    = "water_level_detrending"
+
+[engine]
+# Pure Python/NumPy module - no compiled kernel. The numerical engines are the
+# monthly-mean builder, the seasonal-plus-trend Cochrane-Orcutt GLS fit, and
+# the diagnostics, all in the orchestration package.
+binding_module    = ""
+sources           = []
+classes           = []
+acceleration      = "none (closed-form least squares; N is thousands of months)"
+
+[steps]
+# CO-OPS 053 (Zervas 2009) procedure, run in order by the orchestrator.
+order             = ["acquire", "load", "monthly", "fit", "diagnostics", "noaa_check", "detrend"]
+acquire           = "download missing hourly CSVs, datum resolved per gauge (io.noaa_download)"
+load              = "read + QC the hourly series (io.time_series_csv)"
+monthly           = "calendar-month means with a valid-days floor (monthly)"
+fit               = "seasonal + trend OLS -> Cochrane-Orcutt AR(1) GLS (trend)"
+diagnostics       = "Ljung-Box, record span, epoch-datum mean (diagnostics)"
+noaa_check        = "compare b against NOAA's published trend (io.noaa_trends)"
+detrend           = "subtract the trend pivoted at t0 = the NTDE center (detrend)"
+
+[outputs]
+# Per-gauge data files; paths set by the launcher. All lower case. Series are
+# Parquet with datum/units/provenance metadata embedded in the file footer;
+# plot names carry the unit + datum tag so combinations save side by side.
+monthly_parquet   = "data/outputs/<station>/monthly_means_<station>_<unit>_<datum>.parquet"
+report_json       = "data/outputs/<station>/trend_report_<station>_<unit>_<datum>.json"
+detrended_parquet = "data/outputs/<station>/dwl_<station>_<unit>_<datum>.parquet"
+trend_parquet     = "data/outputs/<station>/trend_<station>_<unit>_<datum>.parquet"
+# <unit>_<datum> is the selection the run was made with. A selection change is
+# served by exact local conversion when the store can supply it (io.convert_series),
+# and only downloads otherwise.
+trend_fit_plot    = "data/outputs/plots/trend_fit_<station>_<unit>_<datum>.png"
+detrend_plot      = "data/outputs/plots/dwl_<station>_<unit>_<datum>.png"
+
+[consumers]
+# Sibling modules that point at this module's engines or outputs.
+peaks_over_threshold             = "download + detrend stages import the WLD engines"
+probabilistic_simulation_technique = "consumes dwl series via the POT chain"

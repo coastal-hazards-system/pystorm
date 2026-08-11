@@ -3,7 +3,9 @@
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
 
 The reader normalizes the input columns to ``("datetime", "value")``,
-preserving NaN rows so downstream plotting can break the line on gaps.
+preserving NaN rows so downstream plotting can break the line on gaps; it
+accepts CSV and Parquet (the water-level chain's native format, whose
+embedded metadata is read by the WLD module - here only the series matters).
 The writer emits a two-column CSV (``datetime``, ``value``) for the selected
 peaks, matching the v1 layout consumed by the PST stage.
 """
@@ -18,7 +20,7 @@ def read_time_series_csv(
     datetime_col: str,
     value_col:    str,
 ) -> pd.DataFrame:
-    """Load and normalize a time-series CSV.
+    """Load and normalize a time-series file (CSV or Parquet).
 
     Returns a DataFrame with columns ``("datetime", "value")`` sorted
     ascending by datetime. Rows with unparseable datetimes are dropped;
@@ -26,9 +28,12 @@ def read_time_series_csv(
     """
     path = Path(path)
     if not path.is_file():
-        raise FileNotFoundError(f"input CSV not found: {path}")
+        raise FileNotFoundError(f"input series not found: {path}")
 
-    df = pd.read_csv(path)
+    if path.suffix.lower() == ".parquet":
+        df = pd.read_parquet(path)
+    else:
+        df = pd.read_csv(path)
     df.columns = [c.strip() for c in df.columns]
     if datetime_col not in df.columns:
         raise KeyError(f"missing datetime column '{datetime_col}' in {path.name}")

@@ -136,7 +136,9 @@ throughout.)
   `STATION_IDS`, choosing series via `PST_TARGETS` ("dwl", "ntr", or "both"),
   resolving to
   `peaks_over_threshold/data/outputs/<station>/<target>_<station>_pot.csv`. PST
-  runs once per station and target.
+  runs once per station and target. ("dwl" is the detrended water level; the
+  detrending workflow itself lives in the `water_level_detrending` module,
+  NOAA CO-OPS 053, which the POT chain points to.)
 - `path`: one POT CSV at `INPUT_CSV`. The peak-magnitude column is `STORM_COLUMN`
   (default "value").
 

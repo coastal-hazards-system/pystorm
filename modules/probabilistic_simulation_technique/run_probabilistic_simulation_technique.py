@@ -23,7 +23,9 @@ empirically; the two are spliced into one continuous curve.
 METHOD & FORMULATION  (symbols:  μ=GPD location,  ξ=shape,  σ=scale)
 ================================================================================
 The input is a column of POT peaks - the magnitudes that exceeded the POT
-extraction threshold u - produced by the peaks_over_threshold module.
+extraction threshold u - produced by the peaks_over_threshold module. (The
+"dwl" target is the detrended water level; the detrending itself lives in the
+water_level_detrending module, NOAA CO-OPS 053, which the POT chain points to.)
 
 (1) Population rate λ_u.
     With n_pot peaks observed over a record of `record_length` years,

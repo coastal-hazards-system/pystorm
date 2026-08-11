@@ -63,7 +63,12 @@ def effective_record_length_years(
     if not path.is_file():
         return None
     try:
-        df = pd.read_csv(path)
+        # The water-level chain writes Parquet (typed, embedded metadata);
+        # CSV remains accepted for legacy series.
+        if path.suffix.lower() == ".parquet":
+            df = pd.read_parquet(path)
+        else:
+            df = pd.read_csv(path)
         if df.shape[1] == 0:
             return None
         if column is not None:

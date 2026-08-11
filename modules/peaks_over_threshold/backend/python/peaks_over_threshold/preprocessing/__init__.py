@@ -5,22 +5,19 @@ Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.arm
 Clean, independently usable engines that build the non-tidal-residual (NTR)
 time series the POT extractor consumes:
 
-  download_noaa_wl_data   fetch NOAA water level / tide prediction CSVs
-  detrend_time_series     remove the linear sea-level trend from water level
   estimate_ntr            NTR = detrended water level - interpolated tide
 
-The stage orchestration that wires these into the download -> detrend -> ntr
-chain lives in ``preprocessing.orchestrator`` (driven by the module's main
-orchestrator); these functions themselves do no cross-stage sequencing.
+Neither downloading nor detrending is hosted here: both live in the sibling
+``water_level_detrending`` (WLD) module (datum-aware NOAA download with
+sidecar metadata; NOAA CO-OPS 053 monthly GLS trend fit + trend subtraction).
+``preprocessing.orchestrator`` imports the WLD engines when the ``download``
+or ``detrend`` stage runs. The stage orchestration that wires everything into
+the download -> detrend -> ntr chain lives in ``preprocessing.orchestrator``;
+these functions themselves do no cross-stage sequencing.
 """
 
-from .detrend       import detrend_time_series, fill_missing_time_steps
-from .ntr           import estimate_ntr
-from .noaa_download import download_noaa_wl_data
+from .ntr import estimate_ntr
 
 __all__ = [
-    "download_noaa_wl_data",
-    "detrend_time_series",
-    "fill_missing_time_steps",
     "estimate_ntr",
 ]

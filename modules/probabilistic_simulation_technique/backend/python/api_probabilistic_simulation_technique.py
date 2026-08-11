@@ -150,8 +150,17 @@ def _resolve_record_csv(config: dict, tag: str, station):
     if base is None or station is None:
         return None
     target = tag.split("_", 1)[0]              # "dwl_8518750" -> "dwl"
-    candidate = Path(base) / "processed" / station / f"{target}_{station}.csv"
-    return candidate if candidate.is_file() else None
+    folder = Path(base) / "processed" / station
+    # Series names carry the units + datum (dwl_<station>_m_MSL.parquet), so
+    # match on the prefix; Parquet is native, CSV is the legacy layout. A
+    # newer file wins when a gauge is stored on several datums.
+    hits = sorted(folder.glob(f"{target}_{station}*.parquet")) + \
+           sorted(folder.glob(f"{target}_{station}*.csv"))
+    hits = [h for h in hits if h.is_file()]
+    if not hits:
+        return None
+    hits.sort(key=lambda p: (p.suffix != ".parquet", -p.stat().st_mtime))
+    return hits[0]
 
 
 def _resolve_stations(config: dict) -> List[str]:
