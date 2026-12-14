@@ -1,0 +1,37 @@
+name: Test Install Workflow
+
+on:
+  push:
+    branches: [ "test-workflow" ]
+  pull_request:
+    branches: [ "test-workflow" ]
+  workflow_dispatch:
+
+jobs:
+  test-install:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13"]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ matrix.python-version }}
+
+    - name: Run Install Script (Linux)
+      if: matrix.os == 'ubuntu-latest'
+      run: |
+        chmod +x install.sh
+        ./install.sh
+
+    - name: Run Install Script (Windows)
+      if: matrix.os == 'windows-latest'
+      run: |
+        ./install.ps1
