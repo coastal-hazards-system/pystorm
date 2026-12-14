@@ -28,10 +28,17 @@ jobs:
     - name: Run Install Script (Linux)
       if: matrix.os == 'ubuntu-latest'
       run: |
-        chmod +x install.sh
-        ./install.sh
+        make install
+        make doctor
+        make build
+        make test
+
 
     - name: Run Install Script (Windows)
       if: matrix.os == 'windows-latest'
       run: |
-        ./install.ps1
+        .\tasks.ps1 install
+        .\tasks.ps1 doctor
+        .\tasks.ps1 build
+        .\tasks.ps1 test
+
