@@ -90,7 +90,7 @@ What each module ships varies with its workload:
 | LCS | none (pure Python) | — |
 | JDM | optional `_jdm` bootstrap kernel (NumPy fallback) | — |
 | POT | `_pot` kernel | — |
-| PST | `_pst` kernel | `scripts/` (method testbed) |
+| PST | `_pst` kernel | — |
 | RSS | `_rss` kernel | `scripts/` (preprocess, DSW) |
 | CSH | none (pure Python) | `analysis/` (shape/timescale studies) |
 

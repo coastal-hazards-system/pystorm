@@ -13,9 +13,9 @@ cmake_flag        = "BUILD_PST"
 
 [engine]
 binding_module    = "_pst"
-sources           = ["PSTBootstrap.hpp", "pst_bindings.cpp"]
+sources           = ["PSTBootstrap.hpp", "PSTGpdFit.hpp", "PSTFullBootstrap.hpp", "pst_bindings.cpp"]
 classes           = []                                # header-only; functions in namespace pst::
-acceleration      = "truncated-noise bootstrap loop"
+acceleration      = "truncated-noise bootstrap loop; profile-likelihood GPD fit (mle); full-bootstrap replicate loop (QDO, fit, assembly, interpolation)"
 
 [orchestrator_entry]
 config_model      = "probabilistic_simulation_technique.config:PSTConfig"
@@ -23,18 +23,20 @@ runner            = "probabilistic_simulation_technique.orchestrator:PSTOrchestr
 entry             = "api_probabilistic_simulation_technique:run"
 
 [inputs]
-# Selected in the launcher via INPUT_MODE; main resolves the POT CSV(s).
-mode_path         = "process one POT CSV at an explicit path (INPUT_CSV)"
+# Selected in the launcher via INPUT_MODE; main resolves the POT file(s).
+mode_path         = "process one POT file at an explicit path (INPUT_CSV)"
 mode_station      = "pull POT file(s) from the peaks_over_threshold outputs for a station"
-station_path      = "<pot_outputs_dir>/<station>/<target>_<station>_pot.csv"
+station_path      = "<pot_outputs_dir>/<station>/<target>_<station>[_<units>][_<datum>]_pot.csv"
 station_targets   = ["dwl", "ntr", "both"]   # both -> run PST on each
 
 [outputs]
-# <base> = POT CSV stem with its trailing token stripped, e.g. dwl_<station>.
+# <base> = POT file stem with its trailing token stripped, e.g. dwl_<station>.
 plot              = "<base>_pst_hc.png"
 qdo_diagnostics   = "<base>_qdo_threshold.png"   # QDO GPD-location (μ) selection QA
-ensemble          = "<base>_pst.csv"
-hc_table_be       = "<base>_pst_hc_be_tbl.csv"
-hc_table_cb       = "<base>_pst_hc_cb_tbl.csv"
-hc_plot_be        = "<base>_pst_hc_be_plt.csv"
-hc_plot_cb        = "<base>_pst_hc_cb_plt.csv"
+ensemble          = "<base>_pst.parquet"
+hc_table_be       = "<base>_pst_hc_be_tbl.parquet"
+hc_table_cb       = "<base>_pst_hc_cl_tbl.parquet"
+hc_plot_be        = "<base>_pst_hc_be_plt.parquet"
+hc_plot_cb        = "<base>_pst_hc_cl_plt.parquet"
+fixed_threshold   = "<base>_pst_hc_cl_fixedmu_tbl.parquet"
+full_replicates   = "<base>_pst_full.parquet"      # bootstrap_scope "full" only

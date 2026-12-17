@@ -2,16 +2,27 @@
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
 
-CyHAN v2.2 §4.1 specifies the binding role: a conduit that exposes engine
-capability without leaking engine internals upward and without absorbing
-orchestration responsibility. This file is intentionally minimal - the
-higher-level dispatch/fallback (pure-Python bootstrap, configuration mapping)
-belongs in ``sampling/bootstrap.py``.
+The bindings expose native kernels. The sampling modules select the
+available implementation and handle Python fallbacks.
 
 Public API
 ----------
   CPP_KERNEL_AVAILABLE              bool - True iff ``_pst`` imported
+  CPP_GPD_FIT_AVAILABLE             bool - True iff ``_pst`` carries the GPD fit
+  CPP_FULL_BOOTSTRAP_AVAILABLE      bool - True iff ``_pst`` carries the
+                                    full-bootstrap replicate loop
   bootstrap_truncated_cpp(...)      direct call into the C++ kernel
+  gpd_kernel()                      the ``_pst`` module when the GPD fit is
+                                    available and enabled, else None
+  full_bootstrap_kernel()           the ``_pst`` module when the full-bootstrap
+                                    loop is available and enabled, else None
+
+The GPD fit entries (``gpd_profile_fit``, ``gpd_fit_mle_clipped`` and the two
+batched forms) reproduce ``gpd_profile.profile_fit`` and the "mle" branch of
+``gpd_fit.fit_gpd_clipped`` number for number; the Python callers use them
+whenever ``gpd_kernel()`` returns the module and keep their own code as the
+fallback. Setting ``CPP_GPD_FIT_AVAILABLE = False`` on this module selects the
+Python path explicitly, which is how the equivalence tests run both.
 """
 
 import numpy as np
@@ -28,6 +39,37 @@ except ImportError as exc:
     _pst = None
     CPP_KERNEL_AVAILABLE = False
     CPP_KERNEL_IMPORT_ERROR = exc
+
+# A kernel built before the GPD fit was added still imports; it just lacks
+# these entries, and the Python fit is used.
+CPP_GPD_FIT_AVAILABLE = bool(
+    CPP_KERNEL_AVAILABLE
+    and hasattr(_pst, "gpd_fit_mle_clipped_columns")
+    and hasattr(_pst, "gpd_fit_mle_clipped_thresholds"))
+
+
+# A kernel built before the full-bootstrap loop was added still imports; the
+# Python reference loop (sampling/full_bootstrap.py) then runs instead.
+CPP_FULL_BOOTSTRAP_AVAILABLE = bool(
+    CPP_KERNEL_AVAILABLE and hasattr(_pst, "full_bootstrap_replicates"))
+
+
+def full_bootstrap_kernel():
+    """The ``_pst`` module when its full-bootstrap loop is available, else None.
+
+    Read at CALL time, so a test can force the Python reference by setting
+    ``solver.CPP_FULL_BOOTSTRAP_AVAILABLE = False``.
+    """
+    return _pst if CPP_FULL_BOOTSTRAP_AVAILABLE else None
+
+
+def gpd_kernel():
+    """The ``_pst`` module when its GPD fit is available and enabled, else None.
+
+    Read at CALL time, so a test (or an operator) can switch to the Python
+    fit by setting ``solver.CPP_GPD_FIT_AVAILABLE = False``.
+    """
+    return _pst if CPP_GPD_FIT_AVAILABLE else None
 
 
 # Mapping from BootstrapConfig.distribution to the C++ NoiseKind enum value.

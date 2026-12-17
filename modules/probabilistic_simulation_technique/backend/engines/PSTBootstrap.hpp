@@ -23,16 +23,8 @@
  *
  * Algorithm
  * ---------
- * ONE spacing convention is used across the module. The launcher and the
- * Python path define the NON-NEGATIVE local spacing
- *
- *   s[i] = pot[i] - pot[i+1]  >= 0    (gap down to the next smaller value)
- *
- * and perturb by  x'[i] = pot[i] - s[i] * z.  This engine stores the SAME
- * quantity negated, delta[i] = -s[i] = pot[i+1] - pot[i] <= 0, so that the
- * perturbation is a single fused multiply-add, x'[i] = pot[i] + delta[i] * z.
- * The two forms are identical term by term; `delta` is simply the negated
- * spacing, never a different quantity.
+ * The stored delta is the negative of the gap to the next smaller peak.
+ * A negative noise draw therefore moves a peak upward.
  *
  * Given pot[0..n_pot-1] in **descending** order:
  *   delta[i] = pot[i+1] - pot[i] = -s[i]   for i in [0, n_pot - 1)
@@ -151,20 +143,14 @@ inline std::vector<double> bootstrap(
     std::uniform_int_distribution<std::size_t>
         idx_dist(0, n_pot - 1);
 
-    // Noise generator dispatch: capture by reference; one draw per call.
-    std::normal_distribution<double>       std_normal(0.0, 1.0);
+    std::normal_distribution<double> std_normal(0.0, 1.0);
     std::uniform_real_distribution<double> uniform(trunc_lo, trunc_hi);
-
-    std::function<double()> draw_noise;
-    if (kind == NoiseKind::Gaussian) {
-        draw_noise = [&]() {
-            double z;
-            do { z = std_normal(rng); } while (z < trunc_lo || z > trunc_hi);
-            return z;
-        };
-    } else {
-        draw_noise = [&]() { return uniform(rng); };
-    }
+    auto draw_noise = [&]() {
+        if (kind == NoiseKind::Uniform) return uniform(rng);
+        double z;
+        do { z = std_normal(rng); } while (z < trunc_lo || z > trunc_hi);
+        return z;
+    };
 
     std::vector<double> column(n_pot);
 

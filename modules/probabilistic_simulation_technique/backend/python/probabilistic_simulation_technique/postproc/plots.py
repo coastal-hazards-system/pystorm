@@ -25,7 +25,7 @@ from matplotlib.patches import Rectangle
 import numpy as np
 
 
-# ── Canonical Wave Maker design palette (see pystorm_common) ────────────────
+# Canonical Wave Maker design palette (see pystorm_common)
 from pystorm_common import (
     WAVE_MAKER, EMPIRICAL, EMPHASIS, EMPH_DARK, BAND, REF_DASH, GRID, INK, MUTED, C,
     style_ax, save_figure,
@@ -93,6 +93,8 @@ class HazardCurvePlotter:
         threshold_aer:   Optional[float]                         = None,
         boot_mean:       Optional[np.ndarray]                    = None,
         boot_median:     Optional[np.ndarray]                    = None,
+        band_aer:        Optional[np.ndarray]                    = None,
+        band_label:      str                                     = "GPD 80% CI [10%, 90%]",
         series=None,
         ylabel:        str                                     = "Response Magnitude",
         title_tag:     str                                     = "",
@@ -105,9 +107,15 @@ class HazardCurvePlotter:
         empirical_below / empirical_above : (aer, resp) or None
             Empirical WPP below / above μ.
         gpd_curve : (aer_gpd, resp_gpd) or None
-            GPD best-estimate (mean) above μ.
-        gpd_cb : (cb10, cb90) or None
-            Confidence-limit responses; share x with ``gpd_curve``.
+            GPD best estimate above μ.
+        gpd_cb : (cl10, cl90) or None
+            Confidence-limit responses; share x with ``gpd_curve`` unless
+            ``band_aer`` is given.
+        band_aer : array or None
+            x of the band. Under bootstrap scope "full" the CI spans the whole
+            curve, bulk included, and is drawn on the published grid.
+        band_label : str
+            Legend label of the band.
         gpd_threshold : float or None
             μ (horizontal line). threshold_aer : λ_μ (vertical line).
         series : PlotSeriesConfig | dict | None
@@ -149,13 +157,15 @@ class HazardCurvePlotter:
                          label="GPD median (50% CL)")
 
         if gpd_cb is not None and gpd_curve is not None and _on(series, "gpd_cl"):
-            cb10, cb90 = gpd_cb
-            # "Conditional": the band resamples exceedance MAGNITUDES only. The
-            # threshold, exceedance count, rate, record length, and empirical
-            # bulk are all held fixed, so it is not a total-uncertainty band.
-            self.ax.fill_between(gpd_curve[0], cb10, cb90, color=_C["band"],
-                                 linewidth=0, zorder=1,
-                                 label="GPD 80% CI [10%, 90%]")
+            cl10, cl90 = gpd_cb
+            # Bootstrap scope "tail": the band resamples exceedance MAGNITUDES
+            # above one fixed location (threshold, count, rate and bulk held
+            # fixed), so it is conditional and drawn above mu only. Scope
+            # "full": every replicate resamples all peaks and re-selects mu,
+            # so the band covers the whole curve and is drawn on band_aer.
+            x_band = gpd_curve[0] if band_aer is None else band_aer
+            self.ax.fill_between(x_band, cl10, cl90, color=_C["band"],
+                                 linewidth=0, zorder=1, label=band_label)
 
         if gpd_threshold is not None and _on(series, "gpd_threshold"):
             self.ax.axhline(gpd_threshold, linestyle="--", color=_C["mu"],
@@ -415,6 +425,13 @@ def plot_qdo_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> No
         if np.isfinite(ceiling):
             a0.axhline(ceiling, color=_C["above"], linestyle="--", linewidth=1.3,
                        zorder=3, label=f"accept ceiling ({tol:.0%} of floor→robust-max)")
+    if sset.size:
+        # The accept set marked on the panel that DEFINES it. The ceiling line
+        # says where the cut falls; these say which candidates cleared it, so
+        # the set can be read against the score itself rather than inferred by
+        # matching x-positions across subplots.
+        a0.plot(mu[sset], qdo.wmse[sset], "o", color=_C["select"], ms=6,
+                zorder=5, label=set_lbl)
     a0.set_ylabel("WMSE")
     a0.set_title("QDO GPD-location (μ) selection diagnostics  "
                  f"[{method}] (PyStorm-PST)", fontsize=12, fontweight="bold")
@@ -440,14 +457,26 @@ def plot_qdo_diagnostics(qdo, output_path: Path, ylabel: str = "Response") -> No
                        qdo.shape_stability, np.nan)
     a2.plot(mu, xi_disp, "-o", color=_C["shape"], ms=4, lw=1.6,
             label="robust ξ dispersion")
+    # The gate is drawn the way the WMSE accept ceiling is drawn, as a dashed
+    # line at the ABSOLUTE value the selector used, so the two panels are read
+    # identically: everything above the line was rejected. Deliberately not
+    # shaded - the rejected region runs to the top of a spike-dominated axis,
+    # and shading it swamps the panel it is meant to annotate.
+    ceiling = float(getattr(qdo, "stability_ceiling", float("nan")))
+    gate    = getattr(qdo, "stability_gate", None)
+    if gate is not None and np.isfinite(ceiling):
+        a2.axhline(ceiling, color=_C["above"], linestyle="--", linewidth=1.3,
+                   zorder=3,
+                   label=f"stability gate (top {float(gate):.0%} of spread)")
     if sset.size:
-        a2.plot(mu[sset], xi_disp[sset], "o", color=_C["select"], ms=6, zorder=5,
-                label=set_lbl)
+        a2.plot(mu[sset], xi_disp[sset], "o", color=_C["select"], ms=6,
+                zorder=5, label=set_lbl)
         if is_stab:
             d_min    = float(np.nanmin(xi_disp[sset]))
             stab_tol = float(getattr(qdo, "stab_tol", 0.0))
-            a2.axhline(d_min + stab_tol, color=_C["above"], linestyle="--",
-                       linewidth=1.3, zorder=3, label=f"plateau tol (+{stab_tol:g})")
+            a2.axhline(d_min + stab_tol, color=_C["above"], linestyle=":",
+                       linewidth=1.3, zorder=3,
+                       label=f"plateau tol (+{stab_tol:g})")
     a2.set_ylabel("robust ξ dispersion (↓ = stable)")
     style_ax(a2)
     leg2 = a2.legend(fontsize=8, frameon=True, framealpha=0.95, edgecolor=_C["grid"])

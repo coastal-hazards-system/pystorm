@@ -3,7 +3,7 @@
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
 
 Defines the configuration surface for a single PST run. Values are validated
-on construction; downstream code may assume types and ranges are honoured.
+on construction; downstream code may assume types and ranges are honored.
 
 Public API
 ----------
@@ -13,10 +13,12 @@ Public API
 Both models are immutable (frozen) after construction.
 """
 
+from math import isfinite
 from pathlib import Path
 from typing  import Literal, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (BaseModel, ConfigDict, Field, field_validator,
+                      model_validator)
 
 
 class BootstrapConfig(BaseModel):
@@ -24,13 +26,26 @@ class BootstrapConfig(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
-    distribution: Literal["gaussian", "uniform"] = "gaussian"
-    truncation:   Tuple[float, float]            = (-1.0, 1.0)
+    # None resamples observed peaks without adding noise to break ties.
+    distribution: Optional[Literal["gaussian", "uniform"]] = "gaussian"
+    truncation:   Tuple[float, float]                      = (-1.0, 1.0)
+
+    @field_validator("distribution", mode="before")
+    @classmethod
+    def _off_means_none(cls, v):
+        """Accept None, and the strings "none"/"off", as "do not smooth"."""
+        if v is None:
+            return None
+        if isinstance(v, str) and v.strip().lower() in ("none", "off", ""):
+            return None
+        return v
 
     @field_validator("truncation")
     @classmethod
     def _ordered_bounds(cls, v: Tuple[float, float]) -> Tuple[float, float]:
         lo, hi = v
+        if not (isfinite(lo) and isfinite(hi)):
+            raise ValueError("truncation bounds must be finite")
         if not (lo < hi):
             raise ValueError(f"truncation lower bound must be < upper bound; got ({lo}, {hi})")
         return v
@@ -64,51 +79,71 @@ class PSTConfig(BaseModel):
     hazard-curve plot to ``plots_dir``.
     """
 
-    # extra="forbid": a misspelled option must fail loudly. The orchestrator
-    # entry splices the launcher dict in wholesale, so without this a typo
-    # (GPD_SELECTION= instead of gpd_selection=) is silently dropped and the
-    # run proceeds on defaults.
+    # Reject misspelled launcher options before applying defaults.
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    # ── I/O ────────────────────────────────────────────────────────────────
+    # I/O
     input_csv:   Path
     output_dir:  Path
     plots_dir:   Path
+    # A CSV copy of each written table, for readers outside the pipeline. OFF
+    # by default: Parquet carries the record length, peak count and GPD
+    # location inside the file, a CSV carries none of them, and nothing in the
+    # suite reads the CSV.
+    write_csv:   bool = False
     storm_column: str = "value"
 
-    # ── Population statistics ──────────────────────────────────────────────
-    # record_length_years None -> auto: n_pot / events_per_year (POT trims to
-    # exactly events_per_year × effective_duration peaks, so this inverts to the
-    # effective duration). events_per_year must match the POT target rate.
-    # Resolution precedence: explicit record_length_years, else MEASURED from
-    # the continuous series the POT sample was drawn from (record_csv: the time
-    # step times the count of valid non-NaN samples, gaps excluded), else the
-    # legacy n_pot / events_per_year. Only the middle path observes the actual
-    # exposure; the last is an operator assertion nothing in PST's inputs can
-    # verify, and a mismatch silently rescales every annual exceedance rate.
-    record_length_years: Optional[float] = Field(default=None, gt=0)
+    # Population statistics
+    # Use the explicit effective record length, then the POT footer, then
+    # measure the continuous series in record_csv if it is available.
+    record_length_years: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     record_csv:          Optional[Path]  = None
     record_column:       Optional[str]   = None   # None -> the value column
-    record_dt_hours:     float = Field(default=1.0, gt=0)
+    record_dt_hours:     float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    # The continuous series the peaks were extracted from (the file the peak
+    # file's footer names as source_series), used for per-year exposure in whole-year
+    # resampling and for the reference-epoch keys copied into output footers.
+    source_series_path:  Optional[Path]  = None
+    # Accepted for compatibility. Exposure must be supplied or measured.
     events_per_year:     float = Field(default=10.0, gt=0)
 
-    # ── Bootstrap / Monte Carlo ───────────────────────────────────────────
+    # Bootstrap / Monte Carlo
     num_simulations: int        = Field(default=1000, gt=0)
     random_seed:     Optional[int] = None
     bootstrap:       BootstrapConfig = Field(default_factory=BootstrapConfig)
+    # Step 5: Bootstrap the whole hazard-curve procedure for the CI.
+    # "tail" reproduces the legacy CI conditional on the observed threshold.
+    bootstrap_scope: Literal["full", "tail"] = "full"
+    # The "refuse" rule excludes failures and refuses the CI above this limit.
+    full_bootstrap_failure_limit: float = Field(default=0.05, ge=0.0, lt=1.0)
+    # Step 5: Resample calendar years, with gaps kept as gaps, so counts and
+    # rates can vary. "fixed_count" holds both fixed. Whole-year resampling
+    # needs peak dates and per-year exposure from record_csv or source_series_path.
+    resampling_design: Literal["fixed_count", "whole_year"] = "whole_year"
+    # Read limits as percentiles, bias-corrected percentiles ("bc"), or
+    # bias-corrected and accelerated percentiles ("bca").
+    ci_interval: Literal["percentile", "bc", "bca"] = "percentile"
+    # Step 5: Treat failures as unknowns and bound each limit over their
+    # possible values. The 80 percent CI is refused at 10 percent failures.
+    full_bootstrap_failure_rule: Literal["refuse", "bound"] = "bound"
 
-    # ── GPD location selection (Quantile Delta Optimization, QDO-WMSE) ────
+    # GPD location selection (Quantile Delta Optimization, QDO-WMSE)
     # Selection band = empirical PERCENTILES of the POT values (data quantiles),
     # not of the magnitude range - robust to outliers. μ is scanned/selected
     # between these. The count floor (min_exceedances) is the principled upper
     # cap; the ceiling percentile is a secondary, interpretable guardrail.
     threshold_min_percentile: float = Field(default=50.0, ge=0.0, le=100.0)
-    threshold_max_percentile: float = Field(default=95.0, ge=0.0, le=100.0)
+    threshold_max_percentile: float = Field(default=95.0, ge=0.0, le=100.0, validate_default=True)
     n_threshold_candidates:   int   = Field(default=50,   gt=1)
-    # Legacy WMSE tolerance - DIAGNOSTIC ONLY. WMSE no longer gates selection
-    # (it minimizes in the over-fit sparse tail), so this only affects the
-    # reference line on the QDO diagnostics plot.
+    # Fraction of the robust WMSE range accepted above the minimum score.
     wmse_tolerance:           float = Field(default=0.05, ge=0.0)
+    # Rarity weight inside the WMSE score (events with AER < 1 only):
+    #   "inv_aer"     (DEFAULT) w = 1/AER, the incumbent.
+    #   "log_inv_aer"           w = log(1/AER); same ordering of importance,
+    #                           far gentler scale, so no single order
+    #                           statistic can dominate the objective.
+    # The score normalizes by the weight sum, so the log base cancels.
+    wmse_weight: Literal["inv_aer", "log_inv_aer"] = "inv_aer"
     # Minimum exceedances a candidate μ must retain to be selectable - guards
     # against over-fitting the sparse tail (absolute-magnitude WMSE → 0 there).
     min_exceedances:          int   = Field(default=30,   ge=1)
@@ -123,9 +158,15 @@ class PSTConfig(BaseModel):
     #                           in-band threshold where the GPD fit is not
     #                           rejected by the A²/W² EDF test (Langousis §2.3).
     gpd_selection:    Literal["wmse", "stability", "mrl", "gof"] = "wmse"
-    # GPD fit estimator (selection + hazard ensemble): "mle" (default) or "mom"
-    # (method of moments - closed-form, more robust for small/quantized samples).
-    gpd_fit_method:   Literal["mle", "mom"] = "mle"
+    # GPD fit estimator (selection + hazard ensemble):
+    #   "mle"  (DEFAULT) maximum likelihood, by the Grimshaw-style profile.
+    #   "mom"  method of moments; closed form, needs a finite variance (xi < 1/2).
+    #   "lmom" L-moments / probability-weighted moments; closed form, needs only
+    #          a finite mean (xi < 1). Lower variance than MLE at the sample
+    #          sizes POT leaves, at some asymptotic efficiency cost, and it
+    #          cannot fail to converge. It supplies NO likelihood, so it is
+    #          unavailable to anything that needs one.
+    gpd_fit_method:   Literal["mle", "mom", "lmom"] = "mle"
     # GoF-method knobs ("gof" only): EDF statistic and significance level.
     gof_statistic:    Literal["ad", "cvm"] = "ad"
     gof_significance: float = Field(default=0.05, gt=0.0, lt=1.0)
@@ -136,25 +177,44 @@ class PSTConfig(BaseModel):
     gpd_tiebreak:     Literal["stability", "lowest_mu"] = "stability"
     stability_window: int   = Field(default=3, ge=1)
     stability_tol:    float = Field(default=0.02, ge=0.0)
+    # Exclude dispersions above floor + (1 - gate) * (robust_max - floor).
+    # Zero retains the Tukey cutoff. None disables the gate.
+    stability_gate:   Optional[float] = Field(default=0.10, ge=0.0, lt=1.0)
 
-    # ── Reported best estimate ─────────────────────────────────────────────
-    #   "bootstrap_mean" (DEFAULT) - the across-realization mean, taken from the
-    #                     same ensemble that defines the confidence limits.
-    #   "initial"         - one GPD fitted to the observed exceedances.
-    #                     Deterministic (independent of seed and realization
-    #                     count) and the standard extreme-value point estimate,
-    #                     but computed from the OBSERVED sample while the band
-    #                     is the spread over RESAMPLES, so nothing forces it
-    #                     inside its own interval.
-    # Both curves are always computed and exported; this selects which one is
-    # published.
-    best_estimate: Literal["initial", "bootstrap_mean"] = "bootstrap_mean"
+    # Step 6: Publish the observed-record GPD fit spliced with the empirical
+    # bulk. "bootstrap_mean" reproduces the earlier best estimate.
+    best_estimate: Literal["initial", "bootstrap_mean"] = "initial"
 
-    # ── GPD shape clipping (Luceño bounds, retained from v1) ───────────────
-    shape_clip_low:  float = -0.5
-    shape_clip_high: float =  0.33
+    # GPD shape clipping (OFF by default)
+    # Clipping concentrates estimates at the bounds and can narrow the CI.
+    # None disables one side. Defaults use infinities directly because field
+    # validators run only on supplied values unless validate_default is set.
+    shape_clip_low:  Optional[float] = -float("inf")
+    shape_clip_high: Optional[float] = float("inf")
 
-    # ── Plotting ───────────────────────────────────────────────────────────
+    @field_validator("shape_clip_low", mode="before")
+    @classmethod
+    def _no_low_bound(cls, v):
+        """None -> -inf: no lower bound on the GPD shape."""
+        return -float("inf") if v is None else v
+
+    @field_validator("shape_clip_high", mode="before")
+    @classmethod
+    def _no_high_bound(cls, v):
+        """None -> +inf: no upper bound on the GPD shape."""
+        return float("inf") if v is None else v
+
+    @model_validator(mode="after")
+    def _clip_bounds_ordered(self):
+        """Reject empty or inverted shape intervals before fitting."""
+        if not (self.shape_clip_low < self.shape_clip_high):
+            raise ValueError(
+                f"shape_clip_low ({self.shape_clip_low}) must be strictly "
+                f"below shape_clip_high ({self.shape_clip_high}); the pair "
+                "looks swapped. Use None on either side for no bound.")
+        return self
+
+    # Plotting
     y_axis_label: str = "Response Magnitude"
     title_tag:    str = ""                     # e.g. "8761724 (dwl)", appended to the figure title
     plot_series:  PlotSeriesConfig = Field(default_factory=PlotSeriesConfig)

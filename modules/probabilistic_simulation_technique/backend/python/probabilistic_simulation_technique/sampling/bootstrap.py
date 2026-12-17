@@ -6,7 +6,7 @@ Generates an (n_pot x n_sims) matrix of smoothed-bootstrap POT realizations.
 Each column is one resample (with replacement) of the exceedances, perturbed by
 additive noise from a smoothing kernel whose bandwidth is the local
 order-statistic spacing, then sorted descending. The C++ kernel
-(``solver.bootstrap_truncated_cpp``) is preferred; a numpy-only fallback is
+(``solver.bootstrap_truncated_cpp``) is preferred; a NumPy/SciPy fallback is
 used when the extension is not available.
 
 Public API
@@ -16,30 +16,13 @@ Public API
 
 Algorithm
 ---------
-Step 1 - Verify pot_values is sorted descending (x_1 >= x_2 >= ... >= x_n).
-         Pre-compute the local order-statistic spacing to the NEXT (i+1,
-         adjacent smaller) value. The module's convention is the NON-NEGATIVE
-         spacing s[i] = pot[i] - pot[i+1] >= 0; this array stores it NEGATED,
-         diff(pot) ++ [0] = -s, so the perturbation below is one multiply-add.
-         The smallest value has no successor and is padded with 0, so it never
-         moves. The C++ engine stores the identical negated quantity.
-Step 2 - For each realization j: resample n_pot indices WITH REPLACEMENT and
-         draw n_pot kernel variates z; form column = pot[idx] + s[idx] * z;
-         sort the column descending; write to output column j. The kernel
-         bandwidth is the local order-statistic spacing and |z| is bounded by
-         the kernel support, so each value moves by at most one spacing. The
-         kernel is symmetric by default, so the displacement runs BOTH ways:
-         with z < 0 a value moves up, and the sample maximum can therefore be
-         exceeded by up to its own spacing. That is intended - the ensemble
-         must be able to explore above the observed peak.
-
-The C++ and Python implementations are algorithmically identical and produce
-distributionally equivalent ensembles. They are NOT bit-comparable: the two use
-different generators (mt19937_64 vs PCG64) and draw in a different order, so
-only distributional agreement is meaningful, and that is what the test suite
-checks.
+For descending peaks, delta[i] = pot[i+1] - pot[i] is nonpositive.
+The perturbed peak is pot[i] + delta[i] * z. With the default bounds
+[-1, 1], each peak can move up or down by at most one local spacing.
+The minimum has zero spacing. Python and C++ use different random streams.
 """
 
+from operator import index
 from typing import Optional, Tuple
 
 import warnings
@@ -59,12 +42,12 @@ class BootstrapGenerator:
 
     Parameters
     ----------
-    distribution : {"gaussian", "uniform"}
+    distribution : {"gaussian", "uniform", None}
         Smoothing-kernel family for the additive perturbation ("gaussian" =
-        truncated normal, "uniform" = uniform).
+        truncated normal, "uniform" = uniform). None disables smoothing.
     truncation : (float, float)
         Kernel support (lo, hi), in units of the local order-statistic spacing;
-        must satisfy lo < hi. Bounds each perturbation to its neighbor gap.
+        both bounds must be finite and lo < hi.
     seed : int or None
         RNG seed. ``None`` selects a non-reproducible seed from the OS.
     use_cpp : bool
@@ -73,21 +56,30 @@ class BootstrapGenerator:
 
     def __init__(
         self,
-        distribution: str                       = "gaussian",
+        distribution: Optional[str]             = "gaussian",
         truncation:   Tuple[float, float]       = (-1.0, 1.0),
         seed:         Optional[int]             = None,
         use_cpp:      bool                      = True,
     ) -> None:
-        if distribution.lower() not in ("gaussian", "uniform"):
+        if isinstance(distribution, str) and \
+                distribution.strip().lower() in ("none", "off", ""):
+            distribution = None
+        if distribution is not None and \
+                distribution.lower() not in ("gaussian", "uniform"):
             raise ValueError(
-                f"distribution must be 'gaussian' or 'uniform'; got {distribution!r}"
+                f"distribution must be 'gaussian', 'uniform', or None (no "
+                f"smoothing); got {distribution!r}"
             )
         lo, hi = truncation
+        if not (np.isfinite(lo) and np.isfinite(hi)):
+            raise ValueError("truncation bounds must be finite")
         if not (lo < hi):
             raise ValueError(
                 f"truncation lower bound must be < upper bound; got ({lo}, {hi})"
             )
-        self.distribution = distribution.lower()
+        # None = smoothing off. The truncation bounds are still validated so a
+        # run that toggles smoothing back on cannot pick up an invalid pair.
+        self.distribution = None if distribution is None else distribution.lower()
         self.truncation   = (float(lo), float(hi))
         self.seed         = seed
         self.use_cpp      = use_cpp and CPP_KERNEL_AVAILABLE
@@ -101,17 +93,23 @@ class BootstrapGenerator:
                 RuntimeWarning, stacklevel=2)
         self._rng         = np.random.default_rng(seed)
 
-    # ──────────────────────────────────────────────────────────────────────
     # Public entry
-    # ──────────────────────────────────────────────────────────────────────
     def generate(self, pot_values, n_simulations: int) -> np.ndarray:
         pot = np.asarray(pot_values, dtype=np.float64).ravel()
         if pot.size == 0:
             raise ValueError("pot_values must be non-empty")
+        if not np.isfinite(pot).all():
+            raise ValueError("pot_values must be finite")
         if not np.all(np.diff(pot) <= 0):
             raise ValueError("pot_values must be sorted in descending order")
+        if isinstance(n_simulations, (bool, np.bool_)):
+            raise TypeError("n_simulations must be an integer")
+        n_simulations = index(n_simulations)
         if n_simulations <= 0:
             raise ValueError(f"n_simulations must be > 0; got {n_simulations}")
+
+        if self.distribution is None:
+            return self._generate_plain(pot, int(n_simulations))
 
         if self.use_cpp:
             # The C++ kernel needs an explicit 64-bit seed.  Derive one
@@ -128,9 +126,17 @@ class BootstrapGenerator:
             )
         return self._generate_python(pot, int(n_simulations))
 
-    # ──────────────────────────────────────────────────────────────────────
+    # Plain resample (smoothing off)
+    def _generate_plain(self, pot: np.ndarray, n_sims: int) -> np.ndarray:
+        """Resample observed peaks with replacement and sort each column."""
+        n_pot = pot.size
+        out = np.empty((n_pot, n_sims), dtype=np.float64)
+        for j in range(n_sims):
+            idx = self._rng.integers(low=0, high=n_pot, size=n_pot)
+            out[:, j] = np.sort(pot[idx])[::-1]
+        return out
+
     # Pure-Python fallback (algorithmically identical to the C++ kernel)
-    # ──────────────────────────────────────────────────────────────────────
     def _generate_python(self, pot: np.ndarray, n_sims: int) -> np.ndarray:
         n_pot = pot.size
         # Spacing to the NEXT (i+1, adjacent smaller) value; last has none -> 0.

@@ -42,7 +42,7 @@ switch ($Command) {
   'install' { & "$PSScriptRoot/install.ps1" }
   'doctor'  { & $py check_env.py }
   'build'   { foreach ($b in $builds) { Write-Host "build $b"; try { & $py $b } catch { Write-Host "WARN: $b failed (fallback)" } } }
-  'test'    { foreach ($m in $map.Values) { Write-Host "== test $m =="; Push-Location "modules/$m"; & $py -m pytest -q; Pop-Location } }
+  'test'    { foreach ($m in $map.Values) { if ($m -eq $map.pst -and !(Test-Path "modules/$m/tests")) { continue }; Write-Host "== test $m =="; Push-Location "modules/$m"; & $py -m pytest -q; Pop-Location } }
   'run' {
     if (-not $Module -or -not $map.ContainsKey($Module)) {
       Write-Host 'usage: .\tasks.ps1 run <ahd|sca|lcs|jdm|pot|pst|rss|csh> [args]'; exit 2

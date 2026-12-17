@@ -10,5 +10,12 @@ sibling-module source dependency.
 from .palette import *          # noqa: F401,F403  (design tokens + apply/band)
 from .palette import __all__ as _palette_all
 from .figure import DEFAULT_DPI, style_ax, save_figure
+from .run_report import report_outcome
+from .table_io import (read_table, read_table_meta, write_table,
+                       write_table_parquet)
 
-__all__ = list(_palette_all) + ["DEFAULT_DPI", "style_ax", "save_figure"]
+__all__ = (list(_palette_all)
+           + ["DEFAULT_DPI", "style_ax", "save_figure",
+              "report_outcome",
+              "read_table", "read_table_meta", "write_table",
+                "write_table_parquet"])

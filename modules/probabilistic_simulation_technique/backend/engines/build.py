@@ -3,7 +3,8 @@
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
 
-Builds the C++ kernel defined in ``PSTBootstrap.hpp`` + ``pst_bindings.cpp``
+Builds the C++ kernel defined in ``PSTBootstrap.hpp``, ``PSTGpdFit.hpp``,
+``PSTFullBootstrap.hpp`` and ``pst_bindings.cpp``
 and installs the resulting extension into the expanded orchestration package
 (``backend/python/probabilistic_simulation_technique/``) per CyHAN v2.2
 §16.2 / §16.5.
@@ -11,7 +12,7 @@ and installs the resulting extension into the expanded orchestration package
 Usage
 -----
     python build.py          # build in-place
-    python build.py clean    # remove build artefacts
+    python build.py clean    # remove build artifacts
 
 Requires: pybind11 (pip install pybind11)
 
@@ -56,6 +57,7 @@ def _build_setuptools() -> None:
     ext = Extension(
         MODULE_NAME,
         sources=[str(SOURCE_FILE)],
+        depends=[str(path) for path in HERE.glob("PST*.hpp")],
         include_dirs=[pybind11.get_include(), str(HERE)],
         language="c++",
     )
@@ -63,7 +65,7 @@ def _build_setuptools() -> None:
     if sys.platform == "win32":
         ext.extra_compile_args = ["/std:c++17", "/O2", "/EHsc"]
     else:
-        ext.extra_compile_args = ["-std=c++17", "-O3"]
+        ext.extra_compile_args = ["-std=c++17", "-O3", "-ffp-contract=off"]
 
     dist = Distribution({"ext_modules": [ext]})
     dist.parse_config_files()
@@ -76,11 +78,11 @@ def _build_setuptools() -> None:
     cmd.run()
 
     lib_dir = Path(cmd.build_lib)
-    for produced in lib_dir.rglob(f"{MODULE_NAME}*"):
+    for produced in lib_dir.rglob(f"{MODULE_NAME}{_get_ext_suffix()}"):
         _install_artifact(produced)
         return
 
-    print("[build.py] WARNING: compiled module not found in build output")
+    raise FileNotFoundError("compiled module missing from build output")
 
 
 def _build_cmake() -> None:
@@ -125,15 +127,21 @@ def _build_direct() -> None:
     BUILD_DIR.mkdir(exist_ok=True)
     obj_file = BUILD_DIR / "pst_bindings.o"
 
+    # -ffp-contract=off: no fused multiply-add, so the GPD fit rounds every
+    # operation exactly as NumPy does. On Windows the assembler is told to
+    # emit unaligned vector moves, because MinGW does not align the stack to
+    # 32 bytes and the AVX2 screening loop in PSTGpdFit.hpp may spill.
     compile_cmd = [
         cxx,
-        "-c", "-O3", "-Wall", "-std=c++17", "-fPIC",
+        "-c", "-O3", "-Wall", "-std=c++17", "-fPIC", "-ffp-contract=off",
         f"-I{includes}",
         f"-I{py_includes}",
         f"-I{HERE}",
         str(SOURCE_FILE),
         "-o", str(obj_file),
     ]
+    if sys.platform == "win32":
+        compile_cmd.insert(1, "-Wa,-muse-unaligned-vector-move")
     print(f"[build.py] Compiling with {cxx} ...")
     subprocess.check_call(compile_cmd)
 

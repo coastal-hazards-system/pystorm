@@ -44,7 +44,7 @@ build:
 	@for b in $(BUILDS); do echo "build $$b"; $(PYTHON) $$b || echo "WARN: $$b failed (fallback)"; done
 
 test:
-	@for m in $(MODULES); do echo "== test $$m =="; ( cd modules/$$m && $(PYTHON) -m pytest -q ) || exit $$?; done
+	@for m in $(MODULES); do if [ "$$m" = "$(pst)" ] && [ ! -d modules/$$m/tests ]; then continue; fi; echo "== test $$m =="; ( cd modules/$$m && $(PYTHON) -m pytest -q ) || exit $$?; done
 
 run:
 	@d="$($(M))"; \

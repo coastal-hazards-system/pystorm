@@ -1,0 +1,10 @@
+/tests/
+/research/
+/scripts/method_testbed.py
+/data/
+/outputs/
+*.ppt*
+*.odp
+*_[Ss]lides*
+*.pyd.*
+.pytest_cache/

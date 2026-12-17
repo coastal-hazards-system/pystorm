@@ -6,7 +6,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
-    add_compile_options(-Wall -Wextra -O3)
+    # No fused multiply-add: the GPD fit must round exactly as NumPy does.
+    add_compile_options(-Wall -Wextra -O3 -ffp-contract=off)
+    if(MINGW)
+        # MinGW does not align the stack to 32 bytes; keep AVX2 spills safe.
+        add_compile_options(-Wa,-muse-unaligned-vector-move)
+    endif()
 endif()
 if(MSVC)
     add_compile_options(/O2 /W3)

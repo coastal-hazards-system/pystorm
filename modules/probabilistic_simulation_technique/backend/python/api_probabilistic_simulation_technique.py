@@ -28,6 +28,8 @@ Public API
 from pathlib import Path
 from typing  import Dict, List, Optional, Tuple, Union
 
+from pystorm_common import report_outcome
+
 from probabilistic_simulation_technique.config       import PSTConfig
 from probabilistic_simulation_technique.orchestrator import (
     PSTOrchestrator, PSTResult,
@@ -35,7 +37,11 @@ from probabilistic_simulation_technique.orchestrator import (
 
 _VALID_TARGETS = ("dwl", "ntr")
 # Keys consumed only by input resolution; not part of PSTConfig.
+# Units the input resolver could not find, reported after the run.
+_MISSING: List[Tuple[str, str]] = []
+
 _RESOLUTION_KEYS = ("input_mode", "pot_outputs_dir", "pot_inputs_dir",
+                    "pst_datums", "dwl_root", "ntr_root",
                     "use_measured_record", "station_id",
                     "station_ids", "input_csvs", "targets", "target_ylabels")
 
@@ -62,7 +68,7 @@ def run(config) -> Union[PSTResult, Dict[str, PSTResult]]:
     inputs   = _resolve_inputs(config)
     base_out = config.get("output_dir")
     results: Dict[str, PSTResult] = {}
-    for tag, csv, station in inputs:
+    for tag, csv, station, datum in inputs:
         overrides = {"input_csv": csv}
         # Data files go to data/outputs/<station>/ per station; plots stay in
         # the shared plots_dir (data/outputs/plots) for every run.
@@ -71,26 +77,35 @@ def run(config) -> Union[PSTResult, Dict[str, PSTResult]]:
         # Figure-title subject, e.g. "8761724 (dwl)" (station mode only).
         if station:
             overrides["title_tag"] = f"{station} ({tag.split('_', 1)[0]})"
-        # Record length is resolved in the orchestrator (auto = n_pot /
-        # events_per_year) - no water-level file needed here.
+        # The orchestrator resolves record length from the explicit value,
+        # the POT footer or the continuous series.
         ylabel = _ylabel_for(config, tag)
         if ylabel is not None:
             overrides["y_axis_label"] = ylabel
-        record = _resolve_record_csv(config, tag, station)
-        if record is not None:
-            overrides["record_csv"] = record
+        series = config.get("source_series_path") or _resolve_source_series(
+            config, tag, csv, station)
+        if series is not None:
+            overrides["source_series_path"] = series
+        if (config.get("use_measured_record") and not config.get("record_csv")
+                and series is not None):
+            overrides["record_csv"] = series
         print(f"[PST] === target '{tag}': {csv.name} ===")
         results[tag] = PSTOrchestrator(_as_pst_config(config, overrides)).run()
 
+    report_outcome("PST", [t for t, *_ in inputs] + [m for m, _ in _MISSING],
+                   list(results), list(_MISSING))
     return next(iter(results.values())) if len(results) == 1 else results
 
 
-# ── input resolution ────────────────────────────────────────────────────────
-def _resolve_inputs(config: dict) -> List[Tuple[str, Path, Optional[str]]]:
-    """Resolve POT input(s) as ``[(tag, path, station), ...]`` per ``input_mode``.
+# input resolution
+def _resolve_inputs(config: dict
+                    ) -> List[Tuple[str, Path, Optional[str], Optional[str]]]:
+    """Resolve POT input(s) as ``[(tag, path, station, datum), ...]``.
 
     ``station`` is the station id in station mode (drives the per-station output
-    folder) or ``None`` in path mode.
+    folder) or ``None`` in path mode; ``datum`` is the requested datum in
+    station mode or ``None`` (path mode, or a datum-invariant target). Both
+    modes return the same four fields, so ``run`` unpacks one shape.
     """
     mode = str(config.get("input_mode", "path")).lower().strip()
 
@@ -102,12 +117,13 @@ def _resolve_inputs(config: dict) -> List[Tuple[str, Path, Optional[str]]]:
             paths = [config["input_csv"]]
         if not paths:
             raise ValueError("path mode requires 'input_csv' or 'input_csvs'")
-        resolved: List[Tuple[str, Path, Optional[str]]] = []
+        resolved: List[Tuple[str, Path, Optional[str], Optional[str]]] = []
         for p in paths:
             csv = Path(p)
             if not csv.is_file():
                 raise FileNotFoundError(f"PST input not found: {csv}")
-            resolved.append((csv.stem, csv, None))
+            resolved.append((csv.stem, csv, None, None))
+        _MISSING.clear()
         return resolved
 
     if mode == "station":
@@ -116,51 +132,115 @@ def _resolve_inputs(config: dict) -> List[Tuple[str, Path, Optional[str]]]:
         if not stations:
             raise ValueError("station mode requires 'station_ids' (or 'station_id')")
         targets  = _parse_targets(config.get("targets", "both"))
-        resolved: List[Tuple[str, Path, Optional[str]]] = []
+        datums   = _pst_datums(config)
+        multi    = len([d for d in datums if d]) > 1
+        resolved = []
+        missing  = []
         for station in stations:                 # batch: one or many stations
-            for t in targets:                    # × each requested series
-                csv = base / station / f"{t}_{station}_pot.csv"
-                if not csv.is_file():
-                    raise FileNotFoundError(
-                        f"PST station-mode input not found:\n  {csv}\n"
-                        f"Run the POT chain for station {station} first so it "
-                        f"produces {t}_{station}_pot.csv (stages include "
-                        f"'{t}'-producing step + 'pot')."
-                    )
-                resolved.append((f"{t}_{station}", csv, station))
+            for t in targets:                    # each requested series
+                # Residuals are independent of the water level datum.
+                want = datums if t == "dwl" else [None]
+                if t != "dwl" and len([d for d in datums if d]) > 1:
+                    print(f"[PST] {t}: datum-invariant, so one run covers "
+                          f"{', '.join(d for d in datums if d)}")
+                for datum in want:
+                    # POT may include units and datum in the processed series stem.
+                    folder = base / station
+                    prefix = f"{t}_{station}"
+                    names = []
+                    for ext in ("parquet", "csv"):
+                        if datum:
+                            names.append(f"{prefix}_{datum}_pot.{ext}")
+                        pattern = f"{prefix}_*_{datum}_pot.{ext}" if datum else f"{prefix}_*_pot.{ext}"
+                        matches = sorted(f.name for f in folder.glob(pattern) if f.is_file())
+                        if len(matches) > 1 and not (folder / f"{prefix}_pot.{ext}").is_file():
+                            raise ValueError(f"Ambiguous POT files for {prefix}: {matches}. Use path mode.")
+                        if len(matches) == 1:
+                            names.extend(matches)
+                        if not (multi and datum):
+                            names.append(f"{prefix}_pot.{ext}")
+                    # Process a single untagged file only once when no tagged files exist.
+                    if (multi and datum == datums[0]
+                            and any((folder / f"{prefix}_pot.{ext}").is_file()
+                                    for ext in ("parquet", "csv"))
+                            and not any(folder.glob(f"{prefix}_*_pot.*"))):
+                        names.extend([f"{prefix}_pot.parquet", f"{prefix}_pot.csv"])
+                        datum = None
+                    tag = (f"{t}_{station}_{datum}" if (multi and datum)
+                           else f"{t}_{station}")
+                    for name in names:
+                        csv = base / station / name
+                        if csv.is_file():
+                            resolved.append((tag, csv, station, datum))
+                            break
+                    else:
+                        on = f" on {datum}" if datum else ""
+                        missing.append((tag,
+                            f"no {t} peak file{on} for station {station} under "
+                            f"{base / station}; expected "
+                            f"{' or '.join(names)}. Run peaks_over_threshold "
+                            f"for this gauge and datum first, or drop it from "
+                            f"PST_DATUMS."))
+        if not resolved:
+            raise FileNotFoundError(
+                "PST found no peak files to run on. First problem: "
+                + (missing[0][1] if missing else "no inputs were requested"))
+        _MISSING.clear()
+        _MISSING.extend(missing)
         return resolved
 
     raise ValueError(f"input_mode must be 'station' or 'path'; got {mode!r}")
 
 
 
-def _resolve_record_csv(config: dict, tag: str, station):
-    """Locate the continuous series whose length is the effective record length.
+def _resolve_source_series(config: dict, tag: str, pot_path: Path, station):
+    """Match the series named by the POT footer or the processed series stem."""
+    from pystorm_common import read_table_meta
+    name = (read_table_meta(pot_path) or {}).get("source_series")
+    target = tag.split("_", 1)[0]
+    root = config.get("dwl_root" if target == "dwl" else "ntr_root")
+    inputs = config.get("pot_inputs_dir")
+    roots = [Path(inputs) / "processed"] if inputs else []
+    if root and Path(root) not in roots:
+        roots.append(Path(root))
+    stem = pot_path.stem.removesuffix("_pot")
+    names = [Path(name).name] if name else [stem + ext for ext in (".parquet", ".csv")]
+    for folder in roots:
+        for filename in names:
+            if station is not None:
+                hit = folder / station / filename
+                if hit.is_file():
+                    return hit
+            else:
+                hits = [f for f in folder.glob("*/*") if f.name == filename and f.is_file()]
+                if len(hits) == 1:
+                    return hits[0]
+    return None
 
-    The peaks were extracted from the POT module's processed series, so that
-    file - not the peak file - carries the exposure. Returns None when the
-    caller has already fixed the length, has named a series itself, or has
-    opted out, in which case the orchestrator falls back to events_per_year.
+
+def _pst_datums(config: dict) -> List[Optional[str]]:
+    """Vertical datums to simulate on, in the order requested.
+
+    Each datum is a separate run over its own peak file and writes its own
+    curves, because a hazard curve is a statement about levels on one datum and
+    two datums are two different curves. Deduplicated, so a repeated entry
+    cannot silently do the same work twice; an empty selection is an error
+    rather than a run that quietly produces nothing.
     """
-    if not config.get("use_measured_record", False):
-        return None
-    if config.get("record_length_years") is not None or config.get("record_csv"):
-        return None
-    base = config.get("pot_inputs_dir")
-    if base is None or station is None:
-        return None
-    target = tag.split("_", 1)[0]              # "dwl_8518750" -> "dwl"
-    folder = Path(base) / "processed" / station
-    # Series names carry the units + datum (dwl_<station>_m_MSL.parquet), so
-    # match on the prefix; Parquet is native, CSV is the legacy layout. A
-    # newer file wins when a gauge is stored on several datums.
-    hits = sorted(folder.glob(f"{target}_{station}*.parquet")) + \
-           sorted(folder.glob(f"{target}_{station}*.csv"))
-    hits = [h for h in hits if h.is_file()]
-    if not hits:
-        return None
-    hits.sort(key=lambda p: (p.suffix != ".parquet", -p.stat().st_mtime))
-    return hits[0]
+    raw = config.get("pst_datums")
+    if raw is None:
+        return [None]                      # whatever the peak folder holds
+    items = [raw] if isinstance(raw, str) else list(raw)
+    out: List[Optional[str]] = []
+    for d in items:
+        d = str(d).strip()
+        if d and d not in out:
+            out.append(d)
+    if not out:
+        raise ValueError(
+            "no datum was requested; set PST_DATUMS to one or more of "
+            '"MSL", "NAVD88", ...')
+    return out
 
 
 def _resolve_stations(config: dict) -> List[str]:

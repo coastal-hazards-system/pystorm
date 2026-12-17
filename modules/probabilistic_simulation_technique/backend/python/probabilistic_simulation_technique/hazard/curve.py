@@ -15,14 +15,14 @@ Public API
   fit_gpd_ensemble(boot_matrix, threshold, aer_plot, lambda_mu,
                    shape_clip_low, shape_clip_high)
       Fit a GPD per bootstrap column and evaluate the ICDF at aer_plot.
-      Returns (ensemble, gpd_mean, gpd_med, gpd_cb10, gpd_cb90, aer_gpd_mask).
+      Returns (ensemble, gpd_mean, gpd_med, gpd_cl10, gpd_cl90, aer_gpd_mask).
 
-  assemble_hazard_curve(aer_gpd, gpd_be, gpd_cb10, gpd_cb90,
+  assemble_hazard_curve(aer_gpd, gpd_be, gpd_cl10, gpd_cl90,
                         aer_below_th, pot_below_th)
       Concatenate the GPD-tail and empirical-bulk segments to a single
-      hazard curve (aer, be, cb10, cb90).
+      hazard curve (aer, be, cl10, cl90).
 
-  interpolate_to_table(aer_table, hc_aer, hc_be, hc_cb10, hc_cb90)
+  interpolate_to_table(aer_table, hc_aer, hc_be, hc_cl10, hc_cl90)
       Log-AER interpolation onto the reporting grid; nodes the curve cannot
       cover stay NaN.
 """
@@ -33,10 +33,10 @@ from typing import Tuple
 import numpy as np
 from scipy.stats import genpareto
 
-from ..gpd_fit import fit_gpd_clipped
+from ..gpd_fit import fit_gpd_clipped, fit_gpd_clipped_columns
 
 
-# ── 22-node reporting grid: annual exceedance rate [yr^-1] ────────────────
+# 22-node reporting grid: annual exceedance rate [yr^-1]
 # Ordered frequent to rare, spanning 10 yr^-1 down to 1e-6 yr^-1.
 _AER_TABLE = np.array(
     [1e1, 5e0, 2e0, 1e0, 5e-1, 2e-1, 1e-1, 5e-2, 2e-2, 1e-2, 5e-3, 2e-3,
@@ -101,8 +101,8 @@ def fit_gpd_ensemble(
                      (outside the GPD-valid band) or where a fit failed.
     gpd_mean       : (n_aer_gpd,) float64 mean across realizations
     gpd_median     : (n_aer_gpd,) float64 median across realizations
-    gpd_cb10       : (n_aer_gpd,) float64 10th-percentile bound
-    gpd_cb90       : (n_aer_gpd,) float64 90th-percentile bound
+    gpd_cl10       : (n_aer_gpd,) float64 10th-percentile bound
+    gpd_cl90       : (n_aer_gpd,) float64 90th-percentile bound
     aer_gpd_mask   : (n_aer_plot,) bool - True where aer_plot < lambda_mu
     """
     n_pot, n_sims = boot_matrix.shape
@@ -113,28 +113,40 @@ def fit_gpd_ensemble(
     quantiles_gpd = 1.0 - aer_plot / lambda_mu  # only valid where mask is True
 
     ensemble = np.full((n_sims, n_aer), np.nan, dtype=np.float64)
-    for j in range(n_sims):
-        sample = boot_matrix[:, j]
-        try:
-            # Shared fit: ξ clipped to [shape_clip_low, shape_clip_high] and σ
-            # refit when ξ is clipped - identical to the QDO objective's model.
-            c, _loc, scale = fit_gpd_clipped(
-                sample, threshold, shape_clip_low, shape_clip_high,
-                method=fit_method)
-            ensemble[j, :] = genpareto.ppf(quantiles_gpd, c,
-                                           loc=threshold, scale=scale)
-        except Exception:
-            continue
+    # Shared fit: ξ clipped to [shape_clip_low, shape_clip_high] and σ refit
+    # when ξ is clipped - identical to the QDO objective's model. All columns
+    # are fitted in ONE call (looped in C++ for "mle" when the kernel is
+    # built); a column whose fit raises stays NaN, as before.
+    shape, scale, ok = fit_gpd_clipped_columns(
+        boot_matrix, threshold, shape_clip_low, shape_clip_high,
+        method=fit_method)
+    if np.any(ok):
+        # One broadcast ppf call. genpareto.ppf is elementwise, so row j is
+        # bit-identical to genpareto.ppf(quantiles_gpd, shape[j], ...).
+        ensemble[ok, :] = genpareto.ppf(quantiles_gpd[None, :],
+                                        shape[ok, None], loc=threshold,
+                                        scale=scale[ok, None])
 
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", category=RuntimeWarning)
-        gpd_mean = np.nanmean(ensemble[:, aer_gpd_mask],       axis=0)
-        gpd_med  = np.nanmedian(ensemble[:, aer_gpd_mask],     axis=0)
-        gpd_cb90 = np.nanpercentile(ensemble[:, aer_gpd_mask], 90, axis=0)
-        gpd_cb10 = np.nanpercentile(ensemble[:, aer_gpd_mask], 10, axis=0)
+    sub = ensemble[:, aer_gpd_mask]
+    if np.all(ok) and not np.isnan(sub).any():
+        # Every realization fitted and none produced a NaN: the NaN-aware
+        # reductions reduce to their plain forms, which give the same values
+        # (same summation order, same order statistics) without the per-column
+        # Python loop the NaN-aware median and percentile run.
+        gpd_mean = np.mean(sub, axis=0)
+        gpd_med  = np.median(sub, axis=0)
+        gpd_cl90 = np.percentile(sub, 90, axis=0)
+        gpd_cl10 = np.percentile(sub, 10, axis=0)
+    else:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", category=RuntimeWarning)
+            gpd_mean = np.nanmean(sub,       axis=0)
+            gpd_med  = np.nanmedian(sub,     axis=0)
+            gpd_cl90 = np.nanpercentile(sub, 90, axis=0)
+            gpd_cl10 = np.nanpercentile(sub, 10, axis=0)
 
 
-    return ensemble, gpd_mean, gpd_med, gpd_cb10, gpd_cb90, aer_gpd_mask
+    return ensemble, gpd_mean, gpd_med, gpd_cl10, gpd_cl90, aer_gpd_mask
 
 
 def fit_gpd_initial(
@@ -177,29 +189,29 @@ def fit_gpd_initial(
 def assemble_hazard_curve(
     aer_gpd:      np.ndarray,
     gpd_be:       np.ndarray,
-    gpd_cb10:     np.ndarray,
-    gpd_cb90:     np.ndarray,
+    gpd_cl10:     np.ndarray,
+    gpd_cl90:     np.ndarray,
     aer_below_th: np.ndarray,
     pot_below_th: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Splice the GPD tail and empirical bulk into a single hazard curve.
 
-    Empirical-bulk uncertainty is taken as zero (CB10 = CB90 = best estimate)
+    Empirical-bulk uncertainty is taken as zero (CL10 = CL90 = best estimate)
     per the v1 convention.
     """
     aer  = np.concatenate([aer_gpd,  aer_below_th])
     be   = np.concatenate([gpd_be,   pot_below_th])
-    cb10 = np.concatenate([gpd_cb10, pot_below_th])
-    cb90 = np.concatenate([gpd_cb90, pot_below_th])
-    return aer, be, cb10, cb90
+    cl10 = np.concatenate([gpd_cl10, pot_below_th])
+    cl90 = np.concatenate([gpd_cl90, pot_below_th])
+    return aer, be, cl10, cl90
 
 
 def interpolate_to_table(
     aer_table: np.ndarray,
     hc_aer:    np.ndarray,
     hc_be:     np.ndarray,
-    hc_cb10:   np.ndarray,
-    hc_cb90:   np.ndarray,
+    hc_cl10:   np.ndarray,
+    hc_cl90:   np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Interpolate the merged hazard curve onto the 22-node reporting grid.
 
@@ -212,11 +224,11 @@ def interpolate_to_table(
     log_tbl  = np.log10(aer_table[valid])
 
     out_be   = np.full_like(aer_table, np.nan)
-    out_cb10 = np.full_like(aer_table, np.nan)
-    out_cb90 = np.full_like(aer_table, np.nan)
+    out_cl10 = np.full_like(aer_table, np.nan)
+    out_cl90 = np.full_like(aer_table, np.nan)
 
     out_be  [valid] = np.interp(log_tbl, log_src, hc_be)
-    out_cb10[valid] = np.interp(log_tbl, log_src, hc_cb10)
-    out_cb90[valid] = np.interp(log_tbl, log_src, hc_cb90)
+    out_cl10[valid] = np.interp(log_tbl, log_src, hc_cl10)
+    out_cl90[valid] = np.interp(log_tbl, log_src, hc_cl90)
 
-    return out_be, out_cb10, out_cb90
+    return out_be, out_cl10, out_cl90

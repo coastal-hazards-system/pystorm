@@ -18,18 +18,14 @@ location μ. Predicting a magnitude at an empirical AER therefore inverts with
 in ``hazard/curve.py``. (λ_u builds the AER; λ_μ converts an AER to a GPD
 quantile - two distinct rates, each in its own place.) The fitted GPD shape is
 clipped to the same admissible bounds the ensemble uses, so the objective
-scores the model the pipeline actually fits.
+scores the model the pipeline fits.
 
-Four selection methods (``selection=``); the GPD fit uses ``fit_method`` ("mle"
-default, or "mom" method-of-moments):
+The four selectors support maximum likelihood, moments, and L-moments.
 
-  "wmse" (DEFAULT) - a relative tolerance ``tol`` (default 5%) on the in-band
-      minimum WMSE defines the WMSE-tolerance set of statistically-
-      indistinguishable candidates; a ``tiebreak`` chooses within it. This is
-      the established behavior. CAVEAT: the absolute-magnitude WMSE structurally
-      shrinks into the over-fit sparse tail, so on some stations its minimum is a
-      degenerate high-μ fit (ξ pinned at the lower clip); ``selection_warning``
-      flags such a pick and points to "stability".
+  "wmse" (default) - retain candidates within a fraction of the robust
+      WMSE range above its minimum, then apply the configured tie-break.
+      Sparse tails can produce low WMSE with a poorly constrained shape.
+      selection_warning flags a selected shape at the lower bound.
 
   "stability" (OPT-IN) - stability-primary, lower-clip-guarded: among eligible
       candidates (in-band, above the exceedance floor, ξ NOT pinned at the lower
@@ -71,7 +67,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.stats import genpareto
 
-from ..gpd_fit import fit_gpd_clipped
+from ..gpd_fit import fit_gpd_clipped_thresholds, _validate_fit_method
 
 
 @dataclass
@@ -90,6 +86,12 @@ class QDOResult:
     shape          : ndarray  fitted GPD shape ξ per candidate, shape-clipped
                               (NaN if no fit)
     scale          : ndarray  fitted GPD scale per candidate (NaN if no fit)
+    stability_gate : float or None  the declared fraction of the
+                              flattest-to-robust-worst dispersion climb
+                              removed from the WORST end
+    stability_ceiling : float  the ABSOLUTE ξ-dispersion that fraction works
+                              out to (NaN when no gate is set); candidates
+                              above it are rejected
     shape_stability: ndarray  ROBUST local ξ-dispersion per candidate (scaled
                               MAD over a neighbor window; lower = flatter/more
                               stable; inf where unassessable) - the PRIMARY
@@ -108,7 +110,7 @@ class QDOResult:
     tol            : float    ("wmse") WMSE-spread fraction defining the accept
                               ceiling = best + tol·(upper − best), where upper is
                               the Tukey-robust max in-band WMSE
-    wmse_ceiling   : float    ("wmse") the WMSE accept ceiling actually used (NaN
+    wmse_ceiling   : float    ("wmse") the WMSE accept ceiling used (NaN
                               for other methods); in-band candidates at or below
                               it form the WMSE-tolerance set
     selection_method : str    "wmse" (default) or "stability" - which method ran
@@ -130,6 +132,8 @@ class QDOResult:
     lambda_mu:      np.ndarray
     band_lo:        float
     band_hi:        float
+    stability_gate: float = None
+    stability_ceiling: float = float("nan")
     record_length:  float = 0.0
     min_exceedances: int = 0
     shape_clip_low: float = -0.5
@@ -159,6 +163,35 @@ class QDOResult:
     gof_significance: float = 0.05
 
 
+def rarity_weights(aer: np.ndarray, kind: str = "inv_aer") -> np.ndarray:
+    """Non-negative rarity weights for the WMSE score.
+
+    "inv_aer"      w = 1/AER, the incumbent. Positive everywhere AER > 0, and
+                   unbounded as AER falls, so the rarest order statistics can
+                   carry most of the objective.
+    "log_inv_aer"  w = max(log(1/AER), 0). Same ordering of importance on a
+                   far gentler scale.
+
+    THE CLAMP IS THE POINT for the logarithmic form. log(1/AER) is zero at
+    AER = 1 and NEGATIVE above it, and a negative weight does not merely
+    down-weight an event, it pays the fit to MISS it, which can invert the
+    objective it appears in. The score currently only ever passes events with
+    AER < 1, so the clamp is unreachable today; it is written here anyway so
+    the weight is safe on its own terms rather than safe because of a filter
+    somewhere else that a later edit could move. The score divides by the sum
+    of the weights, so the logarithm's base cancels.
+    """
+    a = np.asarray(aer, dtype=np.float64)
+    if kind == "inv_aer":
+        return 1.0 / a
+    if kind == "log_inv_aer":
+        with np.errstate(divide="ignore", invalid="ignore"):
+            w = np.log(1.0 / a)
+        return np.where(np.isfinite(w), np.maximum(w, 0.0), 0.0)
+    raise ValueError(
+        f"wmse_weight must be 'inv_aer' or 'log_inv_aer'; got {kind!r}")
+
+
 def select_gpd_threshold_qdo(
     values_pot:     np.ndarray,
     weibull_aer:    np.ndarray,
@@ -178,6 +211,8 @@ def select_gpd_threshold_qdo(
     fit_method:      str   = "mle",
     gof_statistic:   str   = "ad",
     gof_significance: float = 0.05,
+    wmse_weight:     str   = "inv_aer",
+    stability_gate:  float = None,
 ) -> QDOResult:
     """Scan candidate GPD locations μ and return the QDO selection + diagnostics.
 
@@ -205,13 +240,33 @@ def select_gpd_threshold_qdo(
         selectable (guards against over-fitting the sparse tail).
     shape_clip_low, shape_clip_high : float
         Admissible bounds for the fitted GPD shape ξ - applied here exactly as
-        in the hazard ensemble, so the objective scores the model actually used.
+        in the hazard ensemble, so the objective scores the model used.
     selection : {"wmse", "stability", "mrl", "gof"}
         Which selection method to use (see below). DEFAULT "wmse".
-    fit_method : {"mle", "mom"}
+    fit_method : {"mle", "mom", "lmom"}
         GPD estimator for every per-candidate / per-realization fit. DEFAULT
-        "mle"; "mom" is the closed-form method of moments (more robust for
-        small / quantized samples). Passed through to ``gpd_fit.fit_gpd_clipped``.
+        "mle"; "mom" is the closed-form method of moments and "lmom" the
+        closed-form L-moment (PWM) estimator, both steadier than the MLE at
+        the sample sizes a high threshold leaves. The accepted set is owned by
+        ``gpd_fit``; this is passed straight through to
+        ``gpd_fit.fit_gpd_clipped``.
+    stability_gate : float or None
+        Fraction in [0, 1) of the xi-dispersion climb REMOVED from the
+        worst end, the climb running from the flattest in-band candidate to
+        the Tukey-robust worst. 0.10 drops the worst tenth, whatever those
+        candidates score, so a location on a dispersion spike cannot be
+        selected. None leaves every in-band candidate eligible. Applies to
+        every selection method.
+    wmse_weight : {"inv_aer", "log_inv_aer"}
+        Rarity weight in the WMSE score, over the events with AER < 1.
+        "inv_aer" (DEFAULT) is the incumbent w = 1/AER. "log_inv_aer" is
+        w = log(1/AER), the same ordering of importance on a far gentler
+        scale: over a typical exceedance set 1/AER spans about a factor of
+        50 while log(1/AER) spans about 4, so no single order statistic can
+        carry half the objective. The score normalizes by the weight sum, so
+        the logarithm's BASE cancels and only the shape of the weighting
+        matters. Both need AER < 1, which the score already enforces:
+        log(1/AER) is negative above it.
     gof_statistic : {"ad", "cvm"}
         ("gof" method) EDF goodness-of-fit statistic - Anderson-Darling A²
         (tail-weighted) or Cramér-von Mises W².
@@ -267,8 +322,12 @@ def select_gpd_threshold_qdo(
         raise ValueError(
             f"selection must be 'wmse', 'stability', 'mrl', or 'gof'; got "
             f"{selection!r}")
-    if fit_method not in ("mle", "mom"):
-        raise ValueError(f"fit_method must be 'mle' or 'mom'; got {fit_method!r}")
+    # Use the same estimator list as the ensemble fitter.
+    _validate_fit_method(fit_method)
+    if wmse_weight not in ("inv_aer", "log_inv_aer"):
+        raise ValueError(
+            f"wmse_weight must be 'inv_aer' or 'log_inv_aer'; got "
+            f"{wmse_weight!r}")
     if gof_statistic not in ("ad", "cvm"):
         raise ValueError(f"gof_statistic must be 'ad' or 'cvm'; got {gof_statistic!r}")
     if not (0.0 < gof_significance < 1.0):
@@ -335,20 +394,33 @@ def select_gpd_threshold_qdo(
     scale     = np.full(n, np.nan, dtype=np.float64)
     lambda_mu = np.zeros(n, dtype=np.float64)
 
+    # Shared fit: location fixed at th, ξ clipped to the ensemble's admissible
+    # band, σ refit when ξ is clipped - the same model the hazard ensemble
+    # uses (see gpd_fit.fit_gpd_clipped). Every candidate with at least two
+    # distinct exceedances is fitted in ONE call (looped in C++ for "mle" when
+    # the kernel is built); a fit that raises leaves that candidate's WMSE NaN.
+    fit_rows = np.array([i for i, th in enumerate(candidates)
+                         if len(np.unique(values_pot[values_pot > th])) > 1],
+                        dtype=np.int64)
+    fit_shape, fit_scale, fit_ok = fit_gpd_clipped_thresholds(
+        values_pot, candidates[fit_rows], shape_clip_low, shape_clip_high,
+        method=fit_method)
+    fit_at = {int(i): q for q, i in enumerate(fit_rows)}
+
     for i, th in enumerate(candidates):
         mask_above = values_pot > th
         pot        = values_pot[mask_above]
         aer        = weibull_aer[mask_above]
         n_exceed[i]  = pot.size
         lambda_mu[i] = pot.size / record_length     # λ_μ = n_exc / record_length
-        if len(np.unique(pot)) <= 1:
+        if i not in fit_at:
+            continue                    # fewer than two distinct exceedances
+        q = fit_at[i]
+        if not fit_ok[q]:
+            wmse[i] = np.nan            # the fit raised
             continue
         try:
-            # Shared fit: location fixed at th, ξ clipped to the ensemble's
-            # admissible band, σ refit when ξ is clipped - the same model the
-            # hazard ensemble uses (see gpd_fit.fit_gpd_clipped).
-            c, _loc, sc = fit_gpd_clipped(pot, th, shape_clip_low, shape_clip_high,
-                                          method=fit_method)
+            c, sc = float(fit_shape[q]), float(fit_scale[q])
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore", category=RuntimeWarning)
                 # AER → GPD non-exceedance probability via λ_μ (the rate above
@@ -364,18 +436,39 @@ def select_gpd_threshold_qdo(
             weights_mask = (aer < 1.0) & np.isfinite(pred)
             if not np.any(weights_mask):
                 continue
-            weights        = 1.0 / aer[weights_mask]
+            weights = rarity_weights(aer[weights_mask], wmse_weight)
+            w_sum = float(np.sum(weights))
+            if not (w_sum > 0.0) or not np.all(np.isfinite(weights)):
+                continue        # every retained event sits at AER = 1
             squared_errors = (pot[weights_mask] - pred[weights_mask]) ** 2
-            wmse[i]        = float(np.sum(weights * squared_errors)
-                                   / np.sum(weights))
+            wmse[i]        = float(np.sum(weights * squared_errors) / w_sum)
         except Exception:
             wmse[i] = np.nan
 
-    # Robust local ξ-dispersion (scaled MAD over the neighbor window): the
-    # threshold-stability signal. Used to GATE in the "stability" method and as
-    # the default in-set tie-break in both methods.
+    # Local shape dispersion controls the stability gate and breaks ties.
     shape_stability = _local_dispersion(shape, stability_window)
     in_band = (candidates >= band_lo - 1e-9) & (candidates <= band_hi + 1e-9)
+
+    # Exclude unstable candidates before applying the selected method.
+    stability_ceiling = float("nan")
+    if stability_gate is not None:
+        if not (0.0 <= float(stability_gate) < 1.0):
+            raise ValueError(
+                "stability_gate is the fraction of the dispersion climb "
+                "REMOVED from the worst end and must lie in [0, 1), or be "
+                f"None for no gate; got {stability_gate!r}")
+        stability_ceiling = _stability_ceiling(
+            shape_stability, in_band, float(stability_gate))
+        gated = in_band & (shape_stability <= stability_ceiling)
+        if not np.any(gated & (n_exceed >= int(min_exceedances))):
+            raise ValueError(
+                f"GPD location search failed: stability_gate="
+                f"{float(stability_gate):g} (ceiling {stability_ceiling:.4g}) "
+                f"leaves no in-band candidate with >= {int(min_exceedances)} "
+                "exceedances. Reduce the gate or inspect the QDO diagnostics: "
+                "a xi(mu) curve with no settled stretch is itself the "
+                "finding.")
+        in_band = gated
 
     # MRL / GoF diagnostics (populated only for those methods).
     mrl_u = mrl_excess = mrl_wmse = np.empty(0, dtype=np.float64)
@@ -393,7 +486,8 @@ def select_gpd_threshold_qdo(
     elif selection == "mrl":
         (best_idx, best_threshold, selected_set, selection_warning,
          mrl_u, mrl_excess, mrl_wmse, mrl_slope, mrl_intercept) = _select_mrl(
-            values_pot, candidates, band_lo, band_hi, int(min_exceedances))
+            values_pot, candidates, band_lo, band_hi, int(min_exceedances),
+            allowed=in_band if stability_gate is not None else None)
     elif selection == "stability":
         best_idx, selected_set, selection_warning = _select_stability(
             shape, shape_stability, n_exceed, in_band, int(min_exceedances),
@@ -414,6 +508,9 @@ def select_gpd_threshold_qdo(
         shape          = shape,
         scale          = scale,
         shape_stability = shape_stability,
+        stability_gate  = (None if stability_gate is None
+                           else float(stability_gate)),
+        stability_ceiling = stability_ceiling,
         lambda_mu      = lambda_mu,
         band_lo        = float(band_lo),
         band_hi        = float(band_hi),
@@ -439,7 +536,7 @@ def select_gpd_threshold_qdo(
     )
 
 
-# ── selection helpers ───────────────────────────────────────────────────────
+# selection helpers
 _MAD_TO_STD = 1.4826        # scales MAD to a normal-consistent standard deviation
 
 
@@ -450,7 +547,7 @@ def _local_dispersion(series: np.ndarray, window: int) -> np.ndarray:
     ``1.4826 · median(|x − median(x)|)`` - so a single anomalous fit in the
     window cannot inflate it (unlike the std). Applied to ξ(μ): a flat (stable)
     region - the GPD threshold-stability signature - has near-zero dispersion.
-    Candidates with fewer than three finite neighbours cannot be assessed
+    Candidates with fewer than three finite neighbors cannot be assessed
     robustly and are marked ``inf`` (treated as maximally unstable), so the
     selection never lands on an isolated, unreliable fit.
     """
@@ -527,15 +624,35 @@ def _select_wmse(wmse, shape, xi_disp, n_exceed, in_band, min_exceedances,
         best_idx, shape, xi_disp, shape_clip_low)
 
 
-def _robust_upper_wmse(wmse_band: np.ndarray) -> float:
-    """Highest in-band WMSE that is not a Tukey outlier (<= Q3 + 1.5*IQR).
+def _stability_ceiling(xi_disp: np.ndarray, in_band: np.ndarray,
+                       gate: float) -> float:
+    """The xi-dispersion admissibility ceiling, anchored from the TOP.
 
-    The robust upper anchor for the WMSE accept ceiling: as high as the in-band
-    fits honestly reach, but immune to a single freak-high WMSE candidate (which
-    would otherwise inflate the floor->ceiling span). Falls back to the plain
-    maximum if every finite value sits above the fence (degenerate spread).
+        ceiling = floor + (1 - gate) * (robust_max - floor)
+
+    The floor is the smallest finite in-band dispersion. The robust maximum
+    excludes Tukey outliers so that a spike cannot set its own cutoff.
     """
-    finite = wmse_band[np.isfinite(wmse_band)]
+    d = np.asarray(xi_disp, dtype=np.float64)
+    band = d[in_band & np.isfinite(d)]
+    if band.size == 0:
+        return float("nan")
+    floor = float(np.min(band))
+    upper = _robust_upper_wmse(band)
+    return floor + (1.0 - float(gate)) * (upper - floor)
+
+
+def _robust_upper_wmse(values: np.ndarray) -> float:
+    """Highest in-band value that is not a Tukey outlier (<= Q3 + 1.5*IQR).
+
+    The robust upper anchor: as high as the in-band candidates honestly reach,
+    but immune to a single freak-high one, which would otherwise inflate the
+    span it anchors. Used for the WMSE accept ceiling and for normalizing the
+    xi-dispersion, which is why it is written against a plain array rather
+    than against either quantity. Falls back to the plain maximum if every
+    finite value sits above the fence (degenerate spread).
+    """
+    finite = values[np.isfinite(values)]
     q1, q3 = np.percentile(finite, [25.0, 75.0])
     fence  = q3 + 1.5 * (q3 - q1)
     inlier = finite[finite <= fence]
@@ -597,7 +714,8 @@ def _stability_warning(d_min: float, stab_tol: float) -> str:
     return ""
 
 
-def _select_mrl(values_pot, candidates, band_lo, band_hi, min_exceedances):
+def _select_mrl(values_pot, candidates, band_lo, band_hi, min_exceedances,
+                *, allowed=None):
     """OPT-IN method: automated Mean-Residual-Life (Langousis et al. 2016, §2.2,
     eqs 4-6), band-restricted.
 
@@ -616,21 +734,26 @@ def _select_mrl(values_pot, candidates, band_lo, band_hi, min_exceedances):
         ``u_star`` is the exact selected threshold.
     """
     x = np.sort(np.asarray(values_pot, dtype=np.float64))   # ascending order stats
-    n = x.size
-    i_max_e = n - 10                          # >= 10 excesses to form e(u_i)
-    i_max_fit = n - 20                        # >= 10 regression points (j up to i_max_e)
+    # Each distinct threshold contributes one regression point. All peaks
+    # equal to the threshold are excluded from its strict exceedance set.
+    u = np.unique(x)
+    first = np.searchsorted(x, u, side="right")
+    keep = x.size - first >= 10
+    u, first = u[keep], first[keep]
+    i_max_e = u.size
+    i_max_fit = i_max_e - 9  # At least ten points per regression.
     if i_max_fit < 1:
         raise RuntimeError(
-            "MRL selection failed: need >= ~22 POT values to fit the mean-excess "
-            f"plot; got {n}. Use a different GPD_SELECTION or supply more peaks.")
+            "MRL selection failed: need ten distinct thresholds with "
+            "at least ten strict exceedances each.")
 
-    u   = x[:i_max_e]
-    e   = np.empty(i_max_e); var = np.empty(i_max_e); cnt = np.empty(i_max_e)
-    for i in range(i_max_e):
-        ex     = x[i + 1:] - x[i]             # excesses above u_i = x[i]
-        e[i]   = ex.mean()
-        cnt[i] = ex.size                      # n - (i+1) excesses above u_i
-        var[i] = ex.var(ddof=1) if ex.size > 1 else np.nan
+    e = np.empty(i_max_e)
+    var = np.empty(i_max_e)
+    cnt = x.size - first
+    for i, start in enumerate(first):
+        ex = x[start:] - u[i]
+        e[i] = ex.mean()
+        var[i] = ex.var(ddof=1)
     w = cnt / np.where(var > 0.0, var, np.nan)            # weights (n-j)/Var
 
     wmse  = np.full(i_max_e, np.nan)
@@ -656,6 +779,13 @@ def _select_mrl(values_pot, candidates, band_lo, band_hi, min_exceedances):
     # Band + exceedance-floor eligibility (consistency with the other methods).
     eligible = ((u >= band_lo - 1e-9) & (u <= band_hi + 1e-9)
                 & (cnt >= min_exceedances) & np.isfinite(wmse))
+    if allowed is not None:
+        # Apply the gate at the same nearest grid point used by the plot.
+        right = np.searchsorted(candidates, u).clip(1, len(candidates) - 1)
+        left = right - 1
+        nearest = np.where(u - candidates[left] <= candidates[right] - u,
+                           left, right)
+        eligible &= allowed[nearest]
     elig_idx = np.where(eligible)[0]
     if elig_idx.size == 0:
         raise RuntimeError(
@@ -682,7 +812,7 @@ def _select_mrl(values_pot, candidates, band_lo, band_hi, min_exceedances):
             u, e, wmse, A_arr[star], B_arr[star])
 
 
-# ── GoF (Choulakian-Stephens failure-to-reject) helpers ─────────────────────
+# GoF (Choulakian-Stephens failure-to-reject) helpers
 # Continuous-data asymptotic critical values of the EDF statistics (both GPD
 # parameters ML-estimated), indexed by shape ξ - Langousis et al. (2016) WRR
 # Tables 1-2 / Choulakian & Stephens (2001). Columns are the (1-α) quantiles.
