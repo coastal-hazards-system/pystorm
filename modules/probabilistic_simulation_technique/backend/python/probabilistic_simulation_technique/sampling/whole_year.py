@@ -204,7 +204,8 @@ def _replicate_lengths(columns, lengths):
 
 
 def replicates_ragged_python(columns: Sequence[np.ndarray], lengths,
-                             qdo_kw: dict, aer_plot, eval_aer) -> ReplicateSet:
+                             qdo_kw: dict, aer_plot, eval_aer,
+                             endpoint_fraction: float = 0.40) -> ReplicateSet:
     """Reference: ``replicates_python`` on each replicate with its own n, T.
 
     A replicate with fewer than two peaks (or no exposure) has no location to
@@ -227,7 +228,7 @@ def replicates_ragged_python(columns: Sequence[np.ndarray], lengths,
             continue
         aer = weibull_aer(n, T)
         r = replicates_python(np.asarray(col, dtype=np.float64)[:, None], aer,
-                              n / T, T, qdo_kw, aer_plot, eval_aer)
+                              n / T, T, qdo_kw, aer_plot, eval_aer, endpoint_fraction)
         curves[j], mu[j], n_exc[j] = r.curves[0], r.mu[0], r.n_exc[0]
         xi[j], sigma[j], status[j] = r.xi[0], r.sigma[0], r.status[0]
     return ReplicateSet(curves, mu, n_exc, xi, sigma, status, "python",
@@ -246,7 +247,7 @@ def ragged_cpp_supported(qdo_kw: dict) -> bool:
 
 def replicates_ragged_cpp(columns: Sequence[np.ndarray], lengths,
                           qdo_kw: dict, aer_plot, eval_aer,
-                          n_threads: int = 1) -> ReplicateSet:
+                          n_threads: int = 1, endpoint_fraction: float = 0.40) -> ReplicateSet:
     """The same loop in the ``_pst`` kernel (``full_bootstrap_replicates_ragged``).
 
     The AERs and their log10 are computed here with NumPy, replicate by
@@ -289,7 +290,7 @@ def replicates_ragged_cpp(columns: Sequence[np.ndarray], lengths,
         int(qdo_kw["stability_window"]), float(qdo_kw["stab_tol"]),
         float(qdo_kw["tol"]), _FIT_CODE[qdo_kw["fit_method"]],
         _WEIGHT_CODE[qdo_kw["wmse_weight"]],
-        float("nan") if gate is None else float(gate), int(n_threads))
+        float("nan") if gate is None else float(gate), int(n_threads), float(endpoint_fraction))
     dead = ~(lengths > 0.0)
     if dead.any():
         status = status.copy()
@@ -304,7 +305,8 @@ def replicates_ragged_cpp(columns: Sequence[np.ndarray], lengths,
 
 
 def run_replicates_ragged(columns, lengths, qdo_kw: dict, aer_plot, eval_aer,
-                          engine: str = "auto", n_threads: int = 1
+                          engine: str = "auto", n_threads: int = 1,
+                          endpoint_fraction: float = 0.40
                           ) -> ReplicateSet:
     """Dispatch the ragged loop: the kernel when it covers the settings."""
     if engine not in ("auto", "cpp", "python"):
@@ -312,8 +314,10 @@ def run_replicates_ragged(columns, lengths, qdo_kw: dict, aer_plot, eval_aer,
     use_cpp = engine == "cpp" or (engine == "auto" and ragged_cpp_supported(qdo_kw))
     if use_cpp:
         return replicates_ragged_cpp(columns, lengths, qdo_kw, aer_plot,
-                                     eval_aer, n_threads=n_threads)
-    return replicates_ragged_python(columns, lengths, qdo_kw, aer_plot, eval_aer)
+                                     eval_aer, n_threads=n_threads,
+                                     endpoint_fraction=endpoint_fraction)
+    return replicates_ragged_python(columns, lengths, qdo_kw, aer_plot, eval_aer,
+                                    endpoint_fraction=endpoint_fraction)
 
 
 def jackknife_samples(values_pot, record_length: float, design: str,

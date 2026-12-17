@@ -2,14 +2,25 @@
 
 *Probabilistic Simulation Technique (PST) for coastal hazard curves with full-bootstrap confidence intervals.*
 
-**PyStorm package v1.0.0**. The package version identifies the software release.
+**PyStorm package v1.0.1**. The package version identifies the software release.
 The separate `pst_method_version` in output metadata identifies the statistical
-procedure. The default whole-year analysis uses method 1.2.0.
+procedure. The default whole-year analysis uses method 1.3.0.
+
+## Changes in v1.0.1
+
+- Expand the seven-gauge suite to nine with Key West and St. Petersburg.
+- Extrapolate full-bootstrap draws to AER 10/year when empirical rates
+  fall short. The last section describes the slope, diagnostics and coverage.
+- Plot the mean and median independently for the selected bootstrap scope.
+  See [Choosing the best estimate](docs/best_estimate.md) for the simulation
+  results and the St. Petersburg example.
 
 ## Run PST
 
 Install PyStorm from the repository root and run the peaks-over-threshold
 module first. Set the stations, targets, and vertical datums in the launcher.
+The nine example stations include Key West, FL (`8724580`) and
+St. Petersburg, FL (`8726520`). Run POT for each station before running PST.
 
 ```bash
 cd modules/probabilistic_simulation_technique
@@ -70,7 +81,7 @@ The exceedance rate at μ is λ_μ = n_exc / record_length.
 
 ### 5. Whole-year bootstrap for the confidence interval
 
-PST method 1.2.0 uses one bootstrap for the reported 80 percent confidence interval
+PST method 1.3.0 uses one bootstrap for the reported 80 percent confidence interval
 (CI). Each replicate draws calendar years with replacement and retains gap
 years with zero peaks and zero exposure. PST recomputes exposure, peak count
 and Weibull AERs, re-selects the GPD threshold by QDO, refits the GPD, and
@@ -88,7 +99,7 @@ to the best estimate and records the raw limit and crossing flag. A fixed
 `RANDOM_SEED` makes the CI reproducible. The C++ replicate loop is tested
 against the Python reference in `sampling/full_bootstrap.py`.
 
-For PST method 1.1.0, explicitly set `BOOTSTRAP_SCOPE = "full"`,
+For PST method 1.1.0, explicitly set `ENDPOINT_FRACTION = 0`, `BOOTSTRAP_SCOPE = "full"`,
 `BEST_ESTIMATE = "bootstrap_mean"`, `RESAMPLING_DESIGN = "fixed_count"`,
 `CI_INTERVAL = "percentile"`, and `FULL_BOOTSTRAP_FAILURE_RULE = "refuse"`.
 The fixed-count design keeps the peak count and exposure constant. The
@@ -111,8 +122,10 @@ throughout.)
 
 Station mode reads CSV or Parquet peak files under
 `peaks_over_threshold/data/outputs/<station>/`. For example, the peak file
-`dwl_8518750_m_MSL_pot.csv` pairs with `dwl_8518750_m_MSL.parquet`
+`dwl_8518750_m_MSL_pot.parquet` pairs with `dwl_8518750_m_MSL.parquet`
 under `peaks_over_threshold/data/inputs/processed/8518750/`.
+PST first checks the configured DWL or NTR root for the station and
+source filename, then checks the POT processed folder.
 Use path mode for an explicit input or to resolve an ambiguous match.
 
 The default `BOOTSTRAP_SCOPE = "full"` and `RESAMPLING_DESIGN = "whole_year"`
@@ -129,8 +142,15 @@ above it, and splices the fitted tail with the empirical bulk. The best
 estimate is independent of the seed and replicate count.
 
 `"bootstrap_mean"` selects the legacy fixed-threshold bootstrap mean.
-The mean and median remain available in the dense BE table and as optional
-plot series.
+The dotted mean and dashed median follow BOOTSTRAP_SCOPE. In full mode,
+BOOT_MEAN and BOOT_MEDIAN in the reporting and dense BE tables summarize
+successful full-record curves at each rate, including the empirical portion.
+Both use the same draws as the confidence band, before interval adjustments.
+In tail mode, the lines summarize the fixed-threshold GPD draws above the
+threshold. Both lines are visible by default. In PLOT_SERIES, set
+`gpd_boot_mean` or `gpd_median` to False to hide either or both lines.
+The separate `gpd_mean` switch controls the solid best estimate. Plot switches
+do not affect the estimates or output tables.
 
 ### Reporting grid
 
@@ -147,8 +167,8 @@ to the shared `data/outputs/plots/`.
 | File | Contents |
 |------|----------|
 | `<base>_pst.parquet` | bootstrap GPD ensemble on the dense AER grid |
-| `<base>_pst_hc_be_tbl.parquet` | best estimate (BE) on the 22-node grid (NaN beyond AER 1e-3) |
-| `<base>_pst_hc_cl_tbl.parquet` | **the reported confidence interval (CI)**: `AER`, `CL10`, `CL90`, `CL16`, `CL84` on the 22-node grid. The default is the whole-year full-bootstrap CI (PST 1.2.0). |
+| `<base>_pst_hc_be_tbl.parquet` | best estimate (BE) and, in full mode, BOOT_MEAN and BOOT_MEDIAN on the 22-node grid (NaN beyond AER 1e-3) |
+| `<base>_pst_hc_cl_tbl.parquet` | **the reported confidence interval (CI)**: `AER`, `CL10`, `CL90`, `CL16`, `CL84` on the 22-node grid. The default is the whole-year full-bootstrap CI (PST 1.3.0). |
 | `<base>_pst_hc_cl_fixedmu_tbl.parquet` | **legacy fixed-threshold band** for earlier BHF specifications. Its values equal the CL table a `"tail"` run publishes. |
 | `<base>_pst_hc_be_plt.parquet` | BE on the dense plotting grid, with the bootstrap mean and median |
 | `<base>_pst_hc_cl_plt.parquet` | the reported CI on the dense plotting grid |
@@ -183,3 +203,27 @@ from api_probabilistic_simulation_technique import run
 result = run(dict(CONFIG, input_mode="path", input_csv="example_pot.csv",
                   record_csv="example.parquet"))
 ```
+
+## Frequent end of full-bootstrap curves
+
+For each successful full-record draw with N peaks, use ordinary interpolation
+through its final empirical rate a. For a requested rate r above a, fit height
+against log10(rate) with an intercept over the smallest round(0.40 N) peaks,
+limited to the empirical sample at or below the selected GPD threshold.
+Extend the fitted slope b from the last empirical point using
+`height_min + min(0, b) * log10(r/a)`. This preserves continuity.
+Fewer than two eligible points leave the endpoint flat.
+
+Set ENDPOINT_FRACTION between 0 and 1. Zero reproduces the previous minimum
+rule. Only the full-bootstrap curves and their bias corrections use the
+extension. The observed estimate and fixed-threshold comparison stay unchanged.
+The full replicate table reports peak count, exposure, maximum empirical AER,
+fit window used at 10/year and an extrapolation flag. Inspect the extrapolated
+fraction and rate gaps before interpreting the limits. Extrapolation assumes
+a continuation of the empirical slope beyond the retained events.
+
+In a paired simulation of 1,000 synthetic 44-year records with clustered
+annual counts, the nominal 80% interval at 10/year covered the true level
+in 71.2% of records with the 40% extension and 38.9% with the minimum rule.
+Each record used 1,000 whole-year draws. Coverage at this boundary remains
+below the nominal level in this scenario.

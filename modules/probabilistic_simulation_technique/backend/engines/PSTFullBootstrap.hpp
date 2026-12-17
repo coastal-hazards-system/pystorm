@@ -103,6 +103,7 @@ struct Settings {
     int    fit_method;
     int    wmse_weight;
     double gate;
+    double endpoint_fraction;
 };
 
 //  Elementary functions
@@ -537,8 +538,32 @@ inline ReplicateOut run_replicate(const double* v, std::size_t n,
             return {kStatusNonFinite, p.mu, static_cast<std::int64_t>(k), p.xi, p.sigma};
     if (W.xp.empty())
         return {kStatusNonFinite, p.mu, static_cast<std::int64_t>(k), p.xi, p.sigma};
-    for (std::size_t e = 0; e < n_eval; ++e)
-        out_eval[e] = np_interp1(log_eval[e], W.xp.data(), W.fp.data(), W.xp.size());
+    // Fit only the empirical rows. Anchor the slope at the final observation.
+    double slope = 0.0;
+    const auto window = std::min(n - k, static_cast<std::size_t>(
+        std::nearbyint(S.endpoint_fraction * n)));
+    if (window >= 2 && std::any_of(log_eval, log_eval + n_eval,
+            [&](double x) { return x > W.xp.back(); })) {
+        double sx = 0, sy = 0, xx = 0, xy = 0;
+        for (std::size_t i = n - window; i < n; ++i) {
+            const double x = log_aer[i] - log_aer[n - 1];
+            const double y = v[i] - v[n - 1];
+            sx += x;
+            sy += y;
+            xx += x * x;
+            xy += x * y;
+        }
+        const double den = xx - sx * sx / window;
+        if (den > 0) slope = std::min(0.0, (xy - sx * sy / window) / den);
+    }
+    for (std::size_t e = 0; e < n_eval; ++e) {
+        const double x = log_eval[e];
+        out_eval[e] = x > W.xp.back()
+            ? W.fp.back() + slope * (x - W.xp.back())
+            : np_interp1(x, W.xp.data(), W.fp.data(), W.xp.size());
+        if (!std::isfinite(out_eval[e]))
+            return {kStatusNonFinite, p.mu, static_cast<std::int64_t>(k), p.xi, p.sigma};
+    }
     return {kStatusOk, p.mu, static_cast<std::int64_t>(k), p.xi, p.sigma};
 }
 

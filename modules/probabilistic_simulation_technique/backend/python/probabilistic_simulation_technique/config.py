@@ -58,17 +58,11 @@ class PlotSeriesConfig(BaseModel):
 
     empirical_below: bool = True   # empirical WPP below the GPD threshold
     empirical_above: bool = True   # empirical WPP above the GPD threshold
-    gpd_mean:        bool = True   # GPD best-estimate (mean) curve
+    gpd_mean:        bool = True   # published best estimate
     gpd_cl:          bool = True   # GPD 10-90% confidence-limit band
     gpd_threshold:   bool = True   # GPD threshold cross (horizontal + vertical)
-    # Ensemble summaries drawn alongside the published best estimate.
-    # The MEDIAN (50% CL) is ON: its separation from the mean shows how skewed
-    # the realization spread is at a given AER, which a symmetric-looking band
-    # otherwise hides. Set False to suppress it.
-    # The MEAN is OFF: it duplicates the published curve exactly whenever
-    # best_estimate = "bootstrap_mean".
-    gpd_boot_mean:   bool = False  # across-realization mean
-    gpd_median: bool = True   # across-realization median (50% CL)
+    gpd_boot_mean:   bool = True   # dotted bootstrap mean
+    gpd_median:      bool = True   # dashed bootstrap median
 
 
 class PSTConfig(BaseModel):
@@ -119,6 +113,7 @@ class PSTConfig(BaseModel):
     # Step 5: Resample calendar years, with gaps kept as gaps, so counts and
     # rates can vary. "fixed_count" holds both fixed. Whole-year resampling
     # needs peak dates and per-year exposure from record_csv or source_series_path.
+    endpoint_fraction: float = Field(default=0.40, ge=0, le=1)
     resampling_design: Literal["fixed_count", "whole_year"] = "whole_year"
     # Read limits as percentiles, bias-corrected percentiles ("bc"), or
     # bias-corrected and accelerated percentiles ("bca").

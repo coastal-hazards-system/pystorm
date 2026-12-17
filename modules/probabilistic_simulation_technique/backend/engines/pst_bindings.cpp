@@ -237,8 +237,10 @@ py::tuple full_bootstrap_replicates(
     double max_percentile, int n_candidates, int min_exceedances,
     double clip_low, double clip_high, int selection, int tiebreak,
     int stability_window, double stab_tol, double tol, int fit_method,
-    int wmse_weight, double gate, int n_threads)
+    int wmse_weight, double gate, int n_threads, double endpoint_fraction)
 {
+    if (!(endpoint_fraction >= 0 && endpoint_fraction <= 1))
+        throw py::value_error("endpoint_fraction must be in [0, 1]");
     py::buffer_info bm = matrix.request();
     if (bm.ndim != 2) throw std::runtime_error("matrix must be 2-D");
     const auto n  = static_cast<std::size_t>(bm.shape[0]);
@@ -262,7 +264,7 @@ py::tuple full_bootstrap_replicates(
                                 n_candidates, min_exceedances, clip_low,
                                 clip_high, selection, tiebreak,
                                 stability_window, stab_tol, tol, fit_method,
-                                wmse_weight, gate};
+                                wmse_weight, gate, endpoint_fraction};
     const double* M  = static_cast<const double*>(bm.ptr);
     const double* pa = aer.data();
     const double* pla = log_aer.data();
@@ -320,8 +322,10 @@ py::tuple full_bootstrap_replicates_ragged(
     double min_percentile, double max_percentile, int n_candidates,
     int min_exceedances, double clip_low, double clip_high, int selection,
     int tiebreak, int stability_window, double stab_tol, double tol,
-    int fit_method, int wmse_weight, double gate, int n_threads)
+    int fit_method, int wmse_weight, double gate, int n_threads, double endpoint_fraction)
 {
+    if (!(endpoint_fraction >= 0 && endpoint_fraction <= 1))
+        throw py::value_error("endpoint_fraction must be in [0, 1]");
     const auto n_all = static_cast<std::size_t>(values.size());
     if (static_cast<std::size_t>(aer.size()) != n_all ||
         static_cast<std::size_t>(log_aer.size()) != n_all)
@@ -353,7 +357,7 @@ py::tuple full_bootstrap_replicates_ragged(
                                  n_candidates, min_exceedances, clip_low,
                                  clip_high, selection, tiebreak,
                                  stability_window, stab_tol, tol, fit_method,
-                                 wmse_weight, gate};
+                                 wmse_weight, gate, endpoint_fraction};
     const double* pv = values.data();
     const double* pa = aer.data();
     const double* pla = log_aer.data();
@@ -402,6 +406,7 @@ py::array_t<double> gpd_geomspace(double start, double stop, std::size_t num) {
 }
 
 PYBIND11_MODULE(_pst, m) {
+    m.attr("supports_endpoint_fit") = true;
     m.doc() = "C++ accelerated kernels of the Probabilistic Simulation Technique "
               "(PST): smoothed bootstrap, GPD fit, full-bootstrap replicate loop.";
 
@@ -460,6 +465,7 @@ PYBIND11_MODULE(_pst, m) {
           py::arg("selection"), py::arg("tiebreak"), py::arg("stability_window"),
           py::arg("stab_tol"), py::arg("tol"), py::arg("fit_method"),
           py::arg("wmse_weight"), py::arg("gate"), py::arg("n_threads") = 1,
+          py::arg("endpoint_fraction") = 0.40,
           "Full-bootstrap replicate loop (QDO, GPD fit, curve assembly and "
           "log-AER interpolation) over every column of a (n_pot, n_rep) "
           "matrix of descending resamples. Returns (curves, mu, n_exc, xi, "
@@ -474,6 +480,7 @@ PYBIND11_MODULE(_pst, m) {
           py::arg("selection"), py::arg("tiebreak"), py::arg("stability_window"),
           py::arg("stab_tol"), py::arg("tol"), py::arg("fit_method"),
           py::arg("wmse_weight"), py::arg("gate"), py::arg("n_threads") = 1,
+          py::arg("endpoint_fraction") = 0.40,
           "Full-bootstrap replicate loop over replicates of different sizes "
           "(whole-year design): replicate j is values[offsets[j]:offsets[j+1]] "
           "(descending) with its own AERs and record length. Returns (curves, "

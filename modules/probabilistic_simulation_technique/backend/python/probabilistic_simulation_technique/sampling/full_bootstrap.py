@@ -174,9 +174,29 @@ def _check_matrix(matrix, weibull_aer):
 
 
 #  Reference loop: the production functions, one replicate at a time
+def _evaluate_curve(log_eval, hc_aer, hc_val, n_peaks, n_empirical, fraction):
+    """Interpolate in log rate, then extend from the last empirical height."""
+    if not 0 <= fraction <= 1:
+        raise ValueError("endpoint_fraction must be in [0, 1]")
+    xp = np.log10(hc_aer)
+    result = np.interp(log_eval, xp, hc_val)
+    window = min(n_empirical, round(fraction * n_peaks))
+    outside = log_eval > xp[-1]
+    if window >= 2 and outside.any():
+        x = xp[-window:] - xp[-1]
+        y = hc_val[-window:] - hc_val[-1]
+        # Sum in rank order to match the C++ kernel.
+        sx, sy, xx, xy = np.cumsum([x, y, x * x, x * y], axis=1)[:, -1]
+        den = xx - sx * sx / window
+        if den > 0:
+            slope = min(0.0, (xy - sx * sy / window) / den)
+            result[outside] = hc_val[-1] + slope * (log_eval[outside] - xp[-1])
+    return result
+
+
 def replicates_python(matrix, weibull_aer, lambda_val: float,
                       record_length: float, qdo_kw: dict, aer_plot,
-                      eval_aer) -> ReplicateSet:
+                      eval_aer, endpoint_fraction: float = 0.40) -> ReplicateSet:
     """Steps 2 to 6 for every column of ``matrix``, by the production code.
 
     Each replicate runs ``select_gpd_threshold_qdo``, the split at its
@@ -232,7 +252,11 @@ def replicates_python(matrix, weibull_aer, lambda_val: float,
             if hc_val.size == 0 or not np.all(np.isfinite(hc_val)):
                 status[j] = STATUS_NON_FINITE
                 continue
-            curves[j] = np.interp(log_eval, np.log10(hc_aer), hc_val)
+            curves[j] = _evaluate_curve(
+                log_eval, hc_aer, hc_val, col.size, col.size - above.size, endpoint_fraction)
+            if not np.isfinite(curves[j]).all():
+                status[j] = STATUS_NON_FINITE
+                curves[j] = np.nan
     return ReplicateSet(curves, mu, n_exc, xi, sigma, status, "python")
 
 
@@ -250,7 +274,8 @@ def cpp_supports(qdo_kw: dict) -> bool:
 
 
 def replicates_cpp(matrix, weibull_aer, record_length: float, qdo_kw: dict,
-                   aer_plot, eval_aer, n_threads: int = 1) -> ReplicateSet:
+                   aer_plot, eval_aer, n_threads: int = 1,
+                   endpoint_fraction: float = 0.40) -> ReplicateSet:
     """Steps 2 to 6 for every column of ``matrix``, in the ``_pst`` kernel.
 
     Same contract and the same numbers as ``replicates_python`` (held to
@@ -285,13 +310,14 @@ def replicates_cpp(matrix, weibull_aer, record_length: float, qdo_kw: dict,
         _TIE_CODE[qdo_kw["tiebreak"]], int(qdo_kw["stability_window"]),
         float(qdo_kw["stab_tol"]), float(qdo_kw["tol"]),
         _FIT_CODE[qdo_kw["fit_method"]], _WEIGHT_CODE[qdo_kw["wmse_weight"]],
-        float("nan") if gate is None else float(gate), int(n_threads))
+        float("nan") if gate is None else float(gate), int(n_threads), float(endpoint_fraction))
     return ReplicateSet(curves, mu, n_exc, xi, sigma, status, "cpp")
 
 
 def run_replicates(matrix, weibull_aer, lambda_val: float,
                    record_length: float, qdo_kw: dict, aer_plot, eval_aer,
-                   engine: str = "auto", n_threads: int = 1) -> ReplicateSet:
+                   engine: str = "auto", n_threads: int = 1,
+                   endpoint_fraction: float = 0.40) -> ReplicateSet:
     """Dispatch: the kernel when it covers the settings, else the reference.
 
     ``engine`` is "auto", "cpp" (refuse to fall back) or "python".
@@ -301,9 +327,10 @@ def run_replicates(matrix, weibull_aer, lambda_val: float,
     use_cpp = engine == "cpp" or (engine == "auto" and cpp_supports(qdo_kw))
     if use_cpp:
         return replicates_cpp(matrix, weibull_aer, record_length, qdo_kw,
-                              aer_plot, eval_aer, n_threads=n_threads)
+                              aer_plot, eval_aer, n_threads=n_threads,
+                              endpoint_fraction=endpoint_fraction)
     return replicates_python(matrix, weibull_aer, lambda_val, record_length,
-                             qdo_kw, aer_plot, eval_aer)
+                             qdo_kw, aer_plot, eval_aer, endpoint_fraction=endpoint_fraction)
 
 
 #  Band: percentiles, failure accounting, ordering against the BE
@@ -317,6 +344,10 @@ class FullBand:
     ``table_flags`` / ``plot_flags``; ``table_raw`` / ``plot_raw`` keep the
     across-replicate percentiles as computed. Nothing else is altered.
     """
+    table_mean: np.ndarray
+    plot_mean: np.ndarray
+    table_median: np.ndarray
+    plot_median: np.ndarray
     table_raw:   Dict[int, np.ndarray]
     table:       Dict[int, np.ndarray]
     table_flags: Dict[int, np.ndarray]
@@ -494,6 +525,13 @@ def summarize_full_band(reps: ReplicateSet, aer_table: np.ndarray,
     valid = ~np.isnan(aer_table)
     n_tbl = int(valid.sum())
     good = reps.curves[ok]
+    # Summaries use successful draws before any interval adjustments.
+    mean = np.mean(good, axis=0)
+    table_mean = np.full(aer_table.shape, np.nan)
+    table_mean[valid] = mean[:n_tbl]
+    median = np.median(good, axis=0)
+    table_median = np.full(aer_table.shape, np.nan)
+    table_median[valid] = median[:n_tbl]
     z0 = accel = None
     if interval == "percentile" and (failure_rule == "refuse" or n_failed == 0):
         pct = np.percentile(good, PERCENTILES, axis=0)      # (4, n_eval)
@@ -550,6 +588,8 @@ def summarize_full_band(reps: ReplicateSet, aer_table: np.ndarray,
     # Table nodes run frequent to rare (level rises along the table); the
     # dense grid runs rare to frequent (level falls along it).
     return FullBand(
+        table_mean=table_mean, plot_mean=mean[n_tbl:],
+        table_median=table_median, plot_median=median[n_tbl:],
         table_raw=table_raw, table=table, table_flags=table_flags,
         plot_raw=plot_raw, plot=plot, plot_flags=plot_flags,
         n_replicates=n_rep, n_failed=n_failed, failure_fraction=float(frac),

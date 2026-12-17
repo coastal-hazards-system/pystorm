@@ -200,9 +200,9 @@ def _resolve_source_series(config: dict, tag: str, pot_path: Path, station):
     target = tag.split("_", 1)[0]
     root = config.get("dwl_root" if target == "dwl" else "ntr_root")
     inputs = config.get("pot_inputs_dir")
-    roots = [Path(inputs) / "processed"] if inputs else []
-    if root and Path(root) not in roots:
-        roots.append(Path(root))
+    roots = [Path(root)] if root else []
+    if inputs and Path(inputs) / "processed" not in roots:
+        roots.append(Path(inputs) / "processed")
     stem = pot_path.stem.removesuffix("_pot")
     names = [Path(name).name] if name else [stem + ext for ext in (".parquet", ".csv")]
     for folder in roots:

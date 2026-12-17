@@ -197,6 +197,8 @@ def write_pst_outputs(
     full_replicates: Optional[pd.DataFrame] = None,
     fixedmu_table:  Optional[dict] = None,
     fixedmu_meta:   Optional[dict] = None,
+    hc_table_boot_mean: Optional[np.ndarray] = None,
+    hc_table_boot_median: Optional[np.ndarray] = None,
 ) -> None:
     """Write the full PST output bundle under ``output_dir``.
 
@@ -214,11 +216,14 @@ def write_pst_outputs(
     band, with exactly the columns of the "tail" CL table and
     ``fixedmu_meta`` in its footer.
     """
-    from pystorm_common import write_table
+    from pystorm_common import write_table_parquet as write_parquet
 
     def write_table_parquet(df, path, m=None):
         """Every table goes out through here, so one flag covers them all."""
-        return write_table(df, path, m, csv=bool(write_csv))
+        result = write_parquet(df, path, m)
+        if write_csv:
+            df.to_csv(path.with_suffix(".csv"), index=False)
+        return result
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -227,8 +232,13 @@ def write_pst_outputs(
         pd.DataFrame(ensemble, columns=[f"{x:.6f}" for x in aer_plot]),
         output_dir / f"{base_filename}_pst.parquet", meta)
 
+    be_table = {"AER": aer_table, "BE": hc_table_be}
+    if hc_table_boot_mean is not None:
+        be_table["BOOT_MEAN"] = hc_table_boot_mean
+    if hc_table_boot_median is not None:
+        be_table["BOOT_MEDIAN"] = hc_table_boot_median
     write_table_parquet(
-        pd.DataFrame({"AER": aer_table, "BE": hc_table_be}),
+        pd.DataFrame(be_table),
         output_dir / f"{base_filename}_pst_hc_be_tbl.parquet", meta)
     # CL, confidence LIMIT, is the term this work uses. The 16th and 84th
     # bracket one standard deviation for a Gaussian, so a consumer can take

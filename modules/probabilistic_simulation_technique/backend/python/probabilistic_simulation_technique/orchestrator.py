@@ -122,6 +122,8 @@ def _full_band_meta(fb: FullBand, aer_table) -> dict:
     ok = fb.replicates.status == 0
     mu_q = replicate_quantiles(fb.replicates.mu, ok) or {}
     return {
+        "full_bootstrap_mean": "pointwise mean of successful full-record draws",
+        "full_bootstrap_median": "pointwise median of successful full-record draws",
         "full_bootstrap_engine":           fb.engine,
         "full_bootstrap_replicates":       int(fb.n_replicates),
         "full_bootstrap_failures":         int(fb.n_failed),
@@ -322,7 +324,7 @@ class PSTOrchestrator:
         version = method_version(
             cfg.bootstrap_scope, best_estimate=cfg.best_estimate,
             resampling_design=cfg.resampling_design, ci_interval=cfg.ci_interval,
-            failure_rule=cfg.full_bootstrap_failure_rule)
+            failure_rule=cfg.full_bootstrap_failure_rule, endpoint_fraction=cfg.endpoint_fraction)
         print(f"[PST] bootstrap scope: {cfg.bootstrap_scope} (PST method {version})")
         peak_years = year_coverage = None
         if cfg.bootstrap_scope == "full" and cfg.resampling_design == "whole_year":
@@ -432,6 +434,28 @@ class PSTOrchestrator:
             meta.update(_full_band_meta(fb, aer_table))
             cl_table_extra, cl_plot_extra = _full_band_columns(fb)
             replicates_table = _full_replicates_table(fb, aer_table)
+            r = fb.replicates
+            counts = r.n_peaks if r.n_peaks is not None else np.full(r.status.size, n_pot)
+            years = (r.record_length if r.record_length is not None
+                     else np.full(r.status.size, record_length))
+            rate = np.divide(counts, years, out=np.full(years.shape, np.nan), where=years > 0)
+            maximum = counts / (counts + 1.0) * rate
+            window = np.minimum(counts - r.n_exc, np.rint(cfg.endpoint_fraction * counts)).astype(int)
+            short = (r.status == 0) & (maximum < 10.0)
+            extended = short & (window >= 2)
+            replicates_table["n_peaks"] = counts
+            replicates_table["record_years"] = years
+            replicates_table["max_empirical_aer"] = maximum
+            replicates_table["endpoint_points"] = np.where(extended, window, 0)
+            replicates_table["extrapolated_aer_10"] = extended
+            meta.update({
+                "full_bootstrap_endpoint_fraction": cfg.endpoint_fraction,
+                "full_bootstrap_aer10_shortfalls": int(short.sum()),
+                "full_bootstrap_aer10_extrapolated": int(extended.sum()),
+            })
+            print(f"[PST] AER 10: {extended.sum()} extrapolated, "
+                  f"{(short & ~extended).sum()} held at the minimum, "
+                  f"{(r.status == 0).sum()} successful draws")
         write_pst_outputs(
             write_csv     = cfg.write_csv,
             output_dir    = cfg.output_dir,
@@ -452,6 +476,8 @@ class PSTOrchestrator:
             hc_plot_cl84  = comp.hc_plot_cl84,
             hc_plot_boot_mean     = comp.hc_plot_boot_mean,
             hc_plot_boot_median   = comp.hc_plot_boot_median,
+            hc_table_boot_mean    = fb.table_mean if fb is not None else None,
+            hc_table_boot_median  = fb.table_median if fb is not None else None,
             cl_table_extra        = cl_table_extra,
             cl_plot_extra         = cl_plot_extra,
             full_replicates       = replicates_table,
@@ -482,8 +508,9 @@ class PSTOrchestrator:
             band          = band,
             aer_below_th  = comp.aer_below_th,
             pot_below_th  = comp.pot_below_th,
-            gpd_boot_mean = comp.gpd_mean,
-            gpd_median    = comp.gpd_median,
+            boot_mean     = fb.plot_mean if fb is not None else comp.gpd_mean,
+            boot_median   = fb.plot_median if fb is not None else comp.gpd_median,
+            full_scope   = fb is not None,
             aer_above_th  = comp.aer_above_th,
             pot_above_th  = comp.pot_above_th,
             plots_dir     = cfg.plots_dir,
@@ -552,8 +579,9 @@ class PSTOrchestrator:
         ylabel:        str,
         series,
         title_tag:     str = "",
-        gpd_boot_mean:   np.ndarray = None,
-        gpd_median: np.ndarray = None,
+        boot_mean:   np.ndarray = None,
+        boot_median: np.ndarray = None,
+        full_scope: bool = False,
     ) -> None:
         plots_dir = Path(plots_dir)
         plots_dir.mkdir(parents=True, exist_ok=True)
@@ -570,8 +598,9 @@ class PSTOrchestrator:
             band_label      = band[3],
             gpd_threshold   = threshold,
             threshold_aer   = lambda_mu,
-            boot_mean       = gpd_boot_mean,
-            boot_median     = gpd_median,
+            boot_mean       = boot_mean,
+            boot_median     = boot_median,
+            summary_aer     = band[0] if full_scope else None,
             series          = series,
             ylabel          = ylabel,
             title_tag       = title_tag,

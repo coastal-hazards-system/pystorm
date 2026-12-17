@@ -174,10 +174,17 @@ INPUT_MODE = "station"
 INPUT_CSV = Path(r"C:\path\to\your_pot_file_pot.csv")
 
 # Option "station": one or more NOAA stations (batch processing).
-# e.g.,         Battery    Duck       Dauphin    Galveston  Rockport   SanJuan    GrandIsle
-#               NY         NC         AL         TX         TX         PR         LA
-#             ["8518750", "8651370", "8735180", "8771450", "8774770", "9755371" ,"8761724"]
-STATION_IDS = ["8518750", "8651370", "8735180", "8771450", "8774770", "9755371" ,"8761724"]
+STATION_IDS = [
+    "8518750",  # The Battery, NY
+    "8651370",  # Duck, NC
+    "8735180",  # Dauphin Island, AL
+    "8771450",  # Galveston, TX
+    "8774770",  # Rockport, TX
+    "9755371",  # San Juan, PR
+    "8761724",  # Grand Isle, LA
+    "8724580",  # Key West, FL
+    "8726520",  # St. Petersburg, FL
+]
 
 PST_TARGETS = "both"          # "dwl", "ntr", or "both"
 
@@ -199,9 +206,9 @@ PST_TARGETS = "both"          # "dwl", "ntr", or "both"
 # whichever file happens to be newest.
 PST_DATUMS = ["MSL", "NAVD88"]
 
-# Look up source records in the processed POT input directory.
-DWL_ROOT = POT_INPUTS_DIR / "processed"
-NTR_ROOT = DWL_ROOT
+# Whole-year resampling uses the continuous series that produced the peaks.
+DWL_ROOT = ROOT.parent / "detrended_water_level" / "data" / "outputs"
+NTR_ROOT = ROOT.parent / "non_tidal_residual" / "data" / "outputs"
 
 # Input column
 STORM_COLUMN = "value"        # POT peaks column written by the POT module
@@ -346,6 +353,9 @@ BOOTSTRAP_TRUNCATION   = (-1.0, 1.0)
 BOOTSTRAP_SCOPE = "full"
 # Step 5: Resample calendar years so exposure and peak rates can vary.
 RESAMPLING_DESIGN = "whole_year"
+# Fraction of the smallest peaks used for full-bootstrap endpoint slopes.
+# Set to zero to hold each curve at its last height.
+ENDPOINT_FRACTION = 0.40
 # Read the CI as percentiles ("percentile"), bias-corrected percentiles
 # ("bc"), or bias-corrected and accelerated percentiles ("bca").
 CI_INTERVAL = "percentile"
@@ -371,12 +381,9 @@ PLOT_SERIES = {
     "gpd_mean":        True,   # the published best-estimate curve
     "gpd_cl":          True,   # 10-90% CI (whole curve under "full", above μ under "tail")
     "gpd_threshold":   True,   # GPD location μ cross (horizontal + vertical line)
-    # The fixed-threshold ensemble median is a dashed diagnostic curve.
-    # Set False to hide it.
-    "gpd_median": True,
-    # Across-realization MEAN, dotted. OFF because it duplicates the published
-    # curve exactly whenever BEST_ESTIMATE = "bootstrap_mean".
-    "gpd_boot_mean":   False,
+    # Set either or both to False to hide the corresponding curves.
+    "gpd_boot_mean":   True,   # dotted bootstrap mean
+    "gpd_median":      True,   # dashed bootstrap median
 }
 
 # Render the QDO GPD-location (μ) selection diagnostics plot for visual QA.
@@ -425,7 +432,10 @@ def _ensure_cpp_extension() -> None:
     import importlib.machinery
     suffixes = importlib.machinery.EXTENSION_SUFFIXES
     accept = {"_pst" + s for s in suffixes}
-    if any(p.name in accept for p in pkg.glob("_pst*")):
+    sources = ROOT / "backend" / "engines"
+    updated = max((s.stat().st_mtime_ns for s in
+                   [*sources.glob("PST*.hpp"), *sources.glob("pst_bindings.cpp")]), default=0)
+    if any(p.name in accept and p.stat().st_mtime_ns >= updated for p in pkg.glob("_pst*")):
         return
     build = ROOT / "backend" / "engines" / "build.py"
     if not build.is_file():
@@ -477,6 +487,7 @@ CONFIG = {
     "random_seed":         RANDOM_SEED,
     "bootstrap_scope":     BOOTSTRAP_SCOPE,
     "resampling_design":   RESAMPLING_DESIGN,
+    "endpoint_fraction":   ENDPOINT_FRACTION,
     "ci_interval":         CI_INTERVAL,
     "full_bootstrap_failure_rule": FULL_BOOTSTRAP_FAILURE_RULE,
     "y_axis_label":        Y_AXIS_LABEL,

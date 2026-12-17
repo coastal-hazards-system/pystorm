@@ -51,7 +51,7 @@ CPP_GPD_FIT_AVAILABLE = bool(
 # A kernel built before the full-bootstrap loop was added still imports; the
 # Python reference loop (sampling/full_bootstrap.py) then runs instead.
 CPP_FULL_BOOTSTRAP_AVAILABLE = bool(
-    CPP_KERNEL_AVAILABLE and hasattr(_pst, "full_bootstrap_replicates"))
+    CPP_KERNEL_AVAILABLE and getattr(_pst, "supports_endpoint_fit", False))
 
 
 def full_bootstrap_kernel():

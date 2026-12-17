@@ -315,6 +315,7 @@ def compute_pst(values, record_length: float, cfg, *, seed=_FROM_CONFIG,
         # replicate. Read at the valid table nodes and the published grid.
         valid = ~np.isnan(aer_table)
         eval_aer = np.concatenate([aer_table[valid], hc_plot_aer])
+        options = dict(engine=engine, endpoint_fraction=cfg.endpoint_fraction, n_threads=n_threads)
         blocks = None
         if whole_year:
             # Whole-year design: calendar years drawn with replacement, so
@@ -323,31 +324,31 @@ def compute_pst(values, record_length: float, cfg, *, seed=_FROM_CONFIG,
             cols, lens = generate_whole_year(bootstrap, values_pot, blocks,
                                              nsim)
             reps = run_replicates_ragged(cols, lens, qdo_kw, aer_plot,
-                                         eval_aer, engine=engine,
-                                         n_threads=n_threads)
+                                         eval_aer, **options)
         else:
             full_matrix = bootstrap.generate(values_pot, nsim)
             reps = run_replicates(full_matrix, weibull_aer, lambda_val,
                                   record_length, qdo_kw, aer_plot, eval_aer,
-                                  engine=engine, n_threads=n_threads)
+                                  **options)
         theta_hat = jack = None
         if cfg.ci_interval != "percentile":
             # The plug-in curve: the same estimator on the observed sample.
             plug = run_replicates_ragged([values_pot], [record_length], qdo_kw,
-                                         aer_plot, eval_aer, engine=engine)
+                                         aer_plot, eval_aer, **options)
             theta_hat = plug.curves[0]
             if cfg.ci_interval == "bca":
                 jc, jl = jackknife_samples(values_pot, record_length,
                                            cfg.resampling_design, blocks)
                 jack = run_replicates_ragged(jc, jl, qdo_kw, aer_plot,
-                                             eval_aer, engine=engine,
-                                             n_threads=n_threads)
+                                             eval_aer, **options)
         full_band = summarize_full_band(
             reps, aer_table, hc_table_be, hc_plot_be,
             cfg.full_bootstrap_failure_limit, interval=cfg.ci_interval,
             failure_rule=cfg.full_bootstrap_failure_rule,
             theta_hat=theta_hat, jackknife=jack,
             resampling_design=cfg.resampling_design)
+        hc_plot_boot_mean = full_band.plot_mean
+        hc_plot_boot_median = full_band.plot_median
         hc_table_cl10, hc_table_cl90 = full_band.table[10], full_band.table[90]
         hc_table_cl16, hc_table_cl84 = full_band.table[16], full_band.table[84]
         hc_plot_cl10, hc_plot_cl90 = full_band.plot[10], full_band.plot[90]
@@ -374,5 +375,5 @@ def compute_pst(values, record_length: float, cfg, *, seed=_FROM_CONFIG,
         method_version=method_version(
             cfg.bootstrap_scope, best_estimate=cfg.best_estimate,
             resampling_design=cfg.resampling_design, ci_interval=cfg.ci_interval,
-            failure_rule=cfg.full_bootstrap_failure_rule),
+            failure_rule=cfg.full_bootstrap_failure_rule, endpoint_fraction=cfg.endpoint_fraction),
         best_estimate_source=cfg.best_estimate, full_band=full_band, **tail)

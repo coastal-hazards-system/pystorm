@@ -46,15 +46,6 @@ _C = {
 }
 
 
-def _on2(series, name: str) -> bool:
-    """Toggle lookup defaulting to OFF (for opt-in diagnostic series)."""
-    if series is None:
-        return False
-    if isinstance(series, dict):
-        return bool(series.get(name, False))
-    return bool(getattr(series, name, False))
-
-
 def _on(series, name: str) -> bool:
     """True if series toggle ``name`` is enabled (default on).
 
@@ -99,6 +90,7 @@ class HazardCurvePlotter:
         ylabel:        str                                     = "Response Magnitude",
         title_tag:     str                                     = "",
         output_path:   Optional[Path]                          = None,
+        summary_aer:    Optional[np.ndarray]                    = None,
     ) -> None:
         """Render the hazard curve. See module docstring for the series.
 
@@ -114,6 +106,8 @@ class HazardCurvePlotter:
         band_aer : array or None
             x of the band. Under bootstrap scope "full" the CI spans the whole
             curve, bulk included, and is drawn on the published grid.
+        summary_aer : array or None
+            Full-record grid for the mean and median. Omit for the fixed-threshold tail.
         band_label : str
             Legend label of the band.
         gpd_threshold : float or None
@@ -144,17 +138,15 @@ class HazardCurvePlotter:
             self.ax.plot(aer_gpd, resp_gpd, color=_C["gpd"], linewidth=2.2,
                          zorder=4, label="GPD Best Estimate (BE)")
 
-        # Ensemble summaries: diagnostics, off unless asked for. Their gap from
-        # the published estimate is estimator bias; for the mean it also moves
-        # with the seed.
-        if boot_mean is not None and gpd_curve is not None and _on2(series, "gpd_boot_mean"):
-            self.ax.plot(gpd_curve[0], boot_mean, color=_C["gpd"], linewidth=1.3,
-                         linestyle=":", alpha=0.85, zorder=4,
-                         label="GPD mean")
-        if boot_median is not None and gpd_curve is not None and _on2(series, "gpd_median"):
-            self.ax.plot(gpd_curve[0], boot_median, color=_C["gpd"], linewidth=1.3,
-                         linestyle="--", alpha=0.85, zorder=4,
-                         label="GPD median (50% CL)")
+        if gpd_curve is not None:
+            rates = gpd_curve[0] if summary_aer is None else summary_aer
+            scope = "GPD tail" if summary_aer is None else "Full-bootstrap"
+            if boot_mean is not None and _on(series, "gpd_boot_mean"):
+                self.ax.plot(rates, boot_mean, color=C["iris"], linewidth=1.8,
+                             linestyle=":", zorder=4, label=f"{scope} mean")
+            if boot_median is not None and _on(series, "gpd_median"):
+                self.ax.plot(rates, boot_median, color=C["deep_ocean"], linewidth=1.5,
+                             linestyle="--", zorder=4, label=f"{scope} median")
 
         if gpd_cb is not None and gpd_curve is not None and _on(series, "gpd_cl"):
             cl10, cl90 = gpd_cb
@@ -190,7 +182,7 @@ class HazardCurvePlotter:
         leg = self.ax.legend(frameon=True, framealpha=0.95, edgecolor=_C["grid"],
                              fontsize=9)
         leg.get_frame().set_linewidth(0.8)
-        self.ax.invert_xaxis()  # high-rate events sit on the right
+        self.ax.invert_xaxis()  # high-rate events sit on the left
 
         if output_path is not None:
             output_path = Path(output_path)
