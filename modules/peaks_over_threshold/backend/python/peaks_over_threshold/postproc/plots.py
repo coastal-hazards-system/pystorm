@@ -1,23 +1,15 @@
-"""plots - NaN-aware time-series plotter for POT diagnostics.
+"""Plot series, peaks, and thresholds while preserving gaps.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-Draws the original time series, the selected peaks, and the chosen threshold.
-Long gaps in the input (default > 48 h) are split into separate line segments
-so matplotlib does not draw horizontal "bridges" across them.
-
-Colors come from the canonical Wave Maker design palette (``pystorm_common``),
-shared with the PST module for a consistent, publication-grade look.
 """
 
 from typing import Optional
 
+import numpy as np
 import pandas as pd
 
 from pystorm_common import WAVE_MAKER, EMPHASIS, EMPH_DARK, INK, MUTED, GRID, C, style_ax
 
-# Semantic roles for POT figures, mapped to the canonical palette tokens per
-# the design handoff's figure-type conventions.
 PALETTE = {
     "series":    WAVE_MAKER,       # primary signal / detrended / NTR series
     "peaks":     EMPHASIS,         # selected peaks (coral)
@@ -67,34 +59,21 @@ class TimeSeriesPlotter:
         self.title        = title
         self.gap_hours    = float(gap_hours)
 
-    # ──────────────────────────────────────────────────────────────────────
+
     def plot(self, df: pd.DataFrame, label: Optional[str] = None,
              color: Optional[str] = None, linestyle: str = "-") -> None:
         x = df[self.datetime_col]
         y = df[self.value_col]
 
-        mask = x.notna() & y.notna()
-        x = x[mask].reset_index(drop=True)
-        y = y[mask].reset_index(drop=True)
-        if x.empty:
-            return
-
-        segments  = []
-        prev      = 0
-        gap_secs  = self.gap_hours * 3600.0
-        for i in range(1, len(x)):
-            dt = (x[i] - x[i - 1]).total_seconds()
-            if dt > gap_secs:
-                segments.append((x[prev:i], y[prev:i]))
-                prev = i
-        segments.append((x[prev:], y[prev:]))
-
-        for xi, yi in segments:
-            self.ax.plot(xi, yi, label=label if label else None,
+        # Matplotlib breaks lines at missing values. Split absent time spans too.
+        breaks = np.flatnonzero(x.diff() > pd.Timedelta(hours=self.gap_hours))
+        start = 0
+        for stop in [*breaks, len(x)]:
+            self.ax.plot(x.iloc[start:stop], y.iloc[start:stop], label=label,
                          color=color, linestyle=linestyle)
-            label = None  # legend only once
+            start = stop
+            label = None
 
-    # ──────────────────────────────────────────────────────────────────────
     def finalize(self, xlabel: str = "Date") -> None:
         self.ax.set_xlabel(xlabel, fontsize=12)
         self.ax.set_ylabel(self.ylabel, fontsize=12)

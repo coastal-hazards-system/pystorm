@@ -1,24 +1,6 @@
-"""orchestrator - end-to-end POT extraction workflow runner.
+"""Extract, save, and plot peaks for one time series.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-Composes the time-series reader, the iterative threshold-search kernel
-(``_pot`` when built, pure Python otherwise), the peaks writer, and the
-diagnostic plotter into a single deterministic run.
-
-Public API
-----------
-  POTResult              dataclass with the run's in-memory outputs
-  POTOrchestrator        accepts POTConfig and exposes ``.run() -> POTResult``
-
-Algorithm
----------
-Step 1 - Read the input CSV; sort ascending; canonicalize column names.
-Step 2 - Convert datetimes to Unix epoch seconds (float64).
-Step 3 - Iteratively search for a percentile threshold that yields the
-         target event rate after the configured segmentation method.
-Step 4 - Materialize the peaks DataFrame from the chosen indices.
-Step 5 - Save the peaks CSV and render the diagnostic plot.
 """
 
 from dataclasses import dataclass
@@ -31,8 +13,18 @@ import pandas as pd
 from .config                import POTConfig
 from .io                    import read_time_series_csv, write_pot_peaks
 from .postproc              import TimeSeriesPlotter, PALETTE
-from pystorm_common          import save_figure
+from pystorm_common          import read_table_meta, save_figure
 from .sampling              import IterativeThresholdSearch, ThresholdSearchResult
+
+
+def _median_step_hours(times) -> float | None:
+    """Sampling step of a datetime column, in hours, as its median gap."""
+    t = pd.to_datetime(pd.Series(times)).dropna().sort_values()
+    if t.size < 2:
+        return None
+    step = np.median(np.diff(t.to_numpy()).astype("timedelta64[s]")
+                     .astype(float)) / 3600.0
+    return float(step) if step > 0 else None
 
 
 @dataclass
@@ -45,7 +37,7 @@ class POTResult:
     events_per_year:  float
     final_percentile: float
     used_cpp_kernel:  bool
-    effective_duration_years: float = 0.0   # valid-hours / (365.25 * 24)
+    effective_record_length_years: float = 0.0   # valid-hours / (365.25 * 24)
 
 
 class POTOrchestrator:
@@ -60,27 +52,45 @@ class POTOrchestrator:
     def __init__(self, config: POTConfig) -> None:
         self.config = config
 
-    # ──────────────────────────────────────────────────────────────────────
+
     def run(self) -> POTResult:
         cfg = self.config
         print(f"[POT] Loading time series: {cfg.input_csv}")
         df = read_time_series_csv(cfg.input_csv, cfg.datetime_col, cfg.value_col)
         # Drop NaN-value rows: missing observations are excluded from both the
-        # search and the effective-duration count.
-        df = df.dropna(subset=["value"]).reset_index(drop=True)
+        # search and the effective-record-length count.
+        series = df.replace([np.inf, -np.inf], np.nan)
+        df = series.loc[np.isfinite(series["value"])].reset_index(drop=True)
+        if df["datetime"].duplicated().any():
+            raise ValueError("duplicate timestamps in input series")
         n  = len(df)
         if n < 2:
             raise RuntimeError(
                 f"input has only {n} valid row(s); need at least 2 for POT"
             )
 
-        # Effective duration = valid hourly steps / hours-per-year. POT targets
+        # Effective record length = valid hourly steps / hours-per-year. POT targets
         # the rate against THIS (not the calendar span), and trims to exactly
-        # round(target * eff_dur) peaks so PST can recover eff_dur = n_pot / rate.
-        eff_dur = n / (365.25 * 24.0)
-        n_keep  = int(round(cfg.target_events_per_year * eff_dur))
-        print(f"[POT] effective duration = {eff_dur:.2f} yr "
-              f"({n:,} non-NaN hourly steps); target {cfg.target_events_per_year} "
+        # round(target * eff_rl) peaks so PST can recover eff_rl = n_pot / rate.
+        # The step is read from the series rather than assumed hourly, and
+        # the upstream stamp is preferred when the detrending stage measured
+        # it, so one definition of exposure travels the whole chain.
+        up = read_table_meta(cfg.input_csv) or {}
+        step = up.get("dt_hours")
+        dt_hours = float(step) if step is not None else _median_step_hours(series["datetime"])
+        if dt_hours is None:
+            raise ValueError("cannot infer sampling interval")
+        if up.get("effective_record_years") is not None:
+            eff_rl = float(up["effective_record_years"])
+            eff_basis = f"carried from {Path(cfg.input_csv).name}"
+        else:
+            eff_rl = n * dt_hours / (365.25 * 24.0)
+            eff_basis = "dt x valid samples, gaps excluded"
+        if not (0 < eff_rl < np.inf and 0 < dt_hours < np.inf):
+            raise ValueError("record length and sampling interval must be positive and finite")
+        n_keep = max(1, round(cfg.target_events_per_year * eff_rl))
+        print(f"[POT] effective record length = {eff_rl:.2f} yr "
+              f"({n:,} valid samples); target {cfg.target_events_per_year} "
               f"ev/yr -> keep {n_keep} peaks")
 
         # Step 2 - convert to numpy float arrays for the kernel. Use a
@@ -89,7 +99,7 @@ class POTOrchestrator:
         times_sec = df["datetime"].to_numpy("datetime64[s]").astype(np.int64).astype(np.float64)
         values    = df["value"].to_numpy(dtype=np.float64)
 
-        # Step 3 - threshold search (one-sided, rate measured against eff_dur).
+        # Step 3 - threshold search (one-sided, rate measured against eff_rl).
         searcher = IterativeThresholdSearch(
             interevent_sec         = cfg.interevent_hours * 3600.0,
             method                 = cfg.method,
@@ -98,7 +108,7 @@ class POTOrchestrator:
             start_percentile       = cfg.start_percentile,
             step_size              = cfg.step_size,
             max_iter               = cfg.max_iter,
-            record_length_years    = eff_dur,
+            record_length_years    = eff_rl,
         )
         used_cpp = searcher.use_cpp
         print(f"[POT] Threshold-search backend: "
@@ -109,7 +119,7 @@ class POTOrchestrator:
         if not r.converged:
             print(
                 f"[POT] WARNING: search did not land in [{cfg.target_events_per_year}, "
-                f"{cfg.target_events_per_year + cfg.tolerance}] ev/yr; tightest "
+                f"{cfg.target_events_per_year + cfg.tolerance}] ev/yr; selected "
                 f"state is {r.events_per_year:.4f} ev/yr at percentile "
                 f"{r.final_percentile:.4f}"
             )
@@ -121,24 +131,45 @@ class POTOrchestrator:
             )
 
         # Step 4 - rank-trim the (one-sided) peaks to exactly n_keep largest, so
-        # the written count is deterministic: n_pot = round(target * eff_dur).
+        # the written count is deterministic: n_pot = round(target * eff_rl).
         peak_idx = np.asarray(r.peak_indices, dtype=np.int64)
         if n_keep >= 1 and peak_idx.size > n_keep:
-            top = np.argsort(values[peak_idx], kind="stable")[::-1][:n_keep]
+            top = np.argsort(-values[peak_idx], kind="stable")[:n_keep]
             peak_idx = np.sort(peak_idx[top])     # restore chronological order
         print(f"[POT] Retained {peak_idx.size} peaks "
-              f"(effective rate = {peak_idx.size / eff_dur:.4f} ev/yr)")
+              f"(effective rate = {peak_idx.size / eff_rl:.4f} ev/yr)")
 
         # Materialize peaks DataFrame in time order.
         peaks_df = df.iloc[peak_idx].reset_index(drop=True).copy()
 
         # Step 5 - save + plot.
-        base_filename = Path(cfg.input_csv).stem
-        out_csv = write_pot_peaks(cfg.output_dir, base_filename, peaks_df)
+        base_filename = cfg.base_filename or Path(cfg.input_csv).stem
+        out_csv = write_pot_peaks(
+            cfg.output_dir, base_filename, peaks_df,
+            # Preserve CSV output for legacy, unnamed CSV jobs.
+            write_csv=cfg.write_csv or (
+                "write_csv" not in cfg.model_fields_set and not cfg.base_filename
+                and cfg.input_csv.suffix.lower() == ".csv"
+            ),
+            meta={
+                "extraction_settings": cfg.extraction_settings(),
+                "unit_label": cfg.units,
+                "datum_label": cfg.vdatum,
+                "threshold": r.threshold if np.isfinite(r.threshold) else None,
+                "converged": bool(r.converged),
+                "module": "peaks_over_threshold",
+                "effective_record_years": eff_rl,
+                "effective_record_basis": eff_basis,
+                "n_valid_samples":        int(n),
+                "dt_hours":               float(dt_hours),
+                "n_peaks":                int(len(peaks_df)),
+                "target_events_per_year": float(cfg.target_events_per_year),
+                "source_series":          Path(cfg.input_csv).name,
+            })
         print(f"[POT] Peaks written to: {out_csv}")
 
         self._render_plot(
-            df            = df,
+            df            = series,
             peaks_df      = peaks_df,
             threshold     = r.threshold,
             base_filename = base_filename,
@@ -156,10 +187,10 @@ class POTOrchestrator:
             events_per_year  = r.events_per_year,
             final_percentile = r.final_percentile,
             used_cpp_kernel  = used_cpp,
-            effective_duration_years = eff_dur,
+            effective_record_length_years = eff_rl,
         )
 
-    # ──────────────────────────────────────────────────────────────────────
+
     @staticmethod
     def _render_plot(
         df:              pd.DataFrame,
@@ -183,8 +214,7 @@ class POTOrchestrator:
             ylabel=value_col_label, units=full_units,
             title=f"{value_col_label} — Peaks Over Threshold (PyStorm-POT)",
         )
-        df_valid = df.dropna(subset=["datetime", "value"])
-        plotter.plot(df_valid, label=value_col_label, color=PALETTE["series"])
+        plotter.plot(df, label=value_col_label, color=PALETTE["series"])
 
         ax.plot(peaks_df["datetime"], peaks_df["value"], "o",
                 color=PALETTE["peaks"], markersize=4, markeredgecolor="white",

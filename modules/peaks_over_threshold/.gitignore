@@ -1,0 +1,7 @@
+/tests/
+/research/
+/data/
+*.ppt*
+*.pyd
+*.so
+_build/

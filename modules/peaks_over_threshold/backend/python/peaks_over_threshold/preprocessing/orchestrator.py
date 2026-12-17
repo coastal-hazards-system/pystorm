@@ -84,14 +84,18 @@ class PreprocessOrchestrator:
         raw, proc, plots = Path(cfg.raw_dir), Path(cfg.processed_dir), Path(cfg.plots_dir)
 
         wld = _wld()
-        # Raw files are located by their EMBEDDED metadata (units + datum are
-        # part of the name, so one gauge can hold several datums side by
-        # side); processed outputs inherit the same tag.
+        # Match cached observations and predictions on the same reference.
+        datum = wld.datum_label(cfg.datum)
+        def cached(folder, kind):
+            match = wld.io.find_series(folder, kind, sid, cfg.units, datum)
+            if match is not None:
+                return match
+            # Older untagged CSV files have no embedded metadata.
+            return folder / f"{kind}_{sid}.csv"
+
         res = PreprocessResult(
-            raw_wl_path   = wld.io.find_series(raw, "water_level", sid)
-                            or raw / f"water_level_{sid}.parquet",
-            raw_tide_path = wld.io.find_series(raw, "tide_prediction", sid)
-                            or raw / f"tide_prediction_{sid}.parquet",
+            raw_wl_path=cached(raw, "water_level"),
+            raw_tide_path=cached(raw, "tide_prediction"),
         )
         full_units = cfg.units + (f", {cfg.vdatum}" if cfg.vdatum else "")
 
@@ -140,9 +144,7 @@ class PreprocessOrchestrator:
         # ── Stage: detrend (engines live in the WLD module) ────────────────
         if "detrend" in cfg.stages:
             print("[preprocess] detrend - water_level_detrending (CO-OPS 053)")
-            wl_path = (wld.io.find_series(raw, "water_level", sid)
-                       or res.raw_wl_path)
-            res.raw_wl_path = wl_path
+            wl_path = res.raw_wl_path
             wl_df, wl_meta = wld.io.read_series(
                 wl_path, cfg.datetime_col, cfg.wl_value_col)
             # Processed names carry the source's units + datum.
@@ -197,8 +199,7 @@ class PreprocessOrchestrator:
         if "ntr" in cfg.stages:
             print("[preprocess] ntr - NTR = detrended WL - interpolated tide")
             if wl_detrended_df is None:
-                dwl_path = (wld.io.find_series(proc, "dwl", sid)
-                            or res.detrended_path)
+                dwl_path = cached(proc, "dwl")
                 if dwl_path is None or not Path(dwl_path).is_file():
                     raise FileNotFoundError(
                         f"station {sid}: no detrended series to build the NTR "

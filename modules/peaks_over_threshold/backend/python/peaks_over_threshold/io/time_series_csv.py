@@ -1,17 +1,11 @@
-"""time_series_csv - read input time series, write POT peaks.
+"""Read time series and write peaks with exposure metadata.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-The reader normalizes the input columns to ``("datetime", "value")``,
-preserving NaN rows so downstream plotting can break the line on gaps; it
-accepts CSV and Parquet (the water-level chain's native format, whose
-embedded metadata is read by the WLD module - here only the series matters).
-The writer emits a two-column CSV (``datetime``, ``value``) for the selected
-peaks, matching the v1 layout consumed by the PST stage.
 """
 
 from pathlib import Path
 
+from typing import Optional
 import pandas as pd
 
 
@@ -33,7 +27,7 @@ def read_time_series_csv(
     if path.suffix.lower() == ".parquet":
         df = pd.read_parquet(path)
     else:
-        df = pd.read_csv(path)
+        df = pd.read_csv(path, comment="#")
     df.columns = [c.strip() for c in df.columns]
     if datetime_col not in df.columns:
         raise KeyError(f"missing datetime column '{datetime_col}' in {path.name}")
@@ -44,6 +38,7 @@ def read_time_series_csv(
     df = df.sort_values(datetime_col).reset_index(drop=True)
     df = df[[datetime_col, value_col]].copy()
     df.columns = ["datetime", "value"]
+    df["value"] = pd.to_numeric(df["value"], errors="coerce")
     df.dropna(subset=["datetime"], inplace=True)
     return df.reset_index(drop=True)
 
@@ -52,16 +47,27 @@ def write_pot_peaks(
     output_dir:    Path,
     base_filename: str,
     peaks:         pd.DataFrame,
+    meta:          Optional[dict] = None,
+    write_csv:     bool = False,
 ) -> Path:
-    """Write the selected POT peaks to ``<base>_pot.csv``.
-
-    Returns the full output path.
-    """
+    """Write peak metadata to Parquet and optionally export a CSV copy."""
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    out_path = output_dir / f"{base_filename}_pot.csv"
-    peaks[["datetime", "value"]].to_csv(out_path, index=False)
-    return out_path
+    frame = peaks[["datetime", "value"]]
+    out_path = output_dir / f"{base_filename}_pot.parquet"
+    from pystorm_common import write_table
+    try:
+        import pyarrow
+    except ModuleNotFoundError as exc:
+        if exc.name != "pyarrow" or out_path.exists():
+            raise
+        out_path = output_dir / f"{base_filename}_pot.csv"
+        frame.to_csv(out_path, index=False)
+        print(f"[POT] no Parquet engine; wrote {out_path.name} instead. "
+              f"Downstream modules read either, but the metadata a Parquet "
+              f"file would carry is lost.")
+        return out_path
+    return write_table(frame, out_path, meta=meta or {}, csv=bool(write_csv))
 
 
 def write_series_csv(

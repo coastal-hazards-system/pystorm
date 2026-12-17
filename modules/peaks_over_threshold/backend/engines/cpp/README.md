@@ -5,7 +5,7 @@ Header-only kernel for the POT iterative threshold-search loop, plus the
 
 | Artifact                 | Role                                                            |
 |--------------------------|-----------------------------------------------------------------|
-| `POTThresholdSearch.hpp` | `pot::find_threshold_for_target()` - percentile bisection + segmentation |
+| `POTThresholdSearch.hpp` | `pot::find_threshold_for_target()` - descending percentile scan and event segmentation |
 | `pot_bindings.cpp`       | pybind11 module → `_pot.find_threshold_for_target()`           |
 | `CMakeLists.txt`         | CMake target; installs into `../../python/peaks_over_threshold/` |
 | `build.py`               | Standalone build helper (setuptools → CMake → direct compiler) |

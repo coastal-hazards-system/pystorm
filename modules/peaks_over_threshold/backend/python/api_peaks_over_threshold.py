@@ -1,35 +1,17 @@
-"""api_peaks_over_threshold - orchestrator entry (CyHAN v2.2 §5.3).
+"""Resolve station or file inputs and run POT for each series.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-Non-user-facing realization of the Python Orchestration role (§4.2).
-``run_peaks_over_threshold.py`` at the module root imports ``run`` from this
-file with the operator-edited configuration and invokes it. No user-facing
-options live here - only the stage-dispatch orchestration.
-
-A run executes the stages listed in ``config["stages"]`` (canonical order
-``download -> detrend -> ntr -> pot``):
-
-  * The PRIMARY use is POT-only (``stages == ["pot"]``): POT runs directly on
-    the user-provided ``input_csv``. This is the default when ``stages`` is
-    omitted, preserving the original single-purpose behavior.
-  * The SECONDARY use is the upstream NTR pipeline: any of ``download``,
-    ``detrend``, ``ntr`` build the POT input from NOAA data first; when ``pot``
-    is also present the chain feeds straight into extraction. The chain runs
-    once per station in ``config["station_ids"]`` (one or many), with the
-    per-station data folders derived from ``config["data_dir"]``.
-
-Public API
-----------
-  run(config)  ->  POTResult | PipelineResult | dict[str, PipelineResult]
 """
 
 from dataclasses import dataclass, field
-from pathlib     import Path
-from typing      import Optional, Union
+from pathlib import Path
+from typing  import Dict, List, Optional, Union
+
+from pystorm_common import read_table_meta, report_outcome
 
 from peaks_over_threshold.config       import POTConfig, PreprocessConfig
 from peaks_over_threshold.orchestrator import POTOrchestrator, POTResult
+
 from peaks_over_threshold.preprocessing.orchestrator import (
     PreprocessOrchestrator, PreprocessResult,
 )
@@ -47,51 +29,259 @@ class PipelineResult:
     pot:        dict = field(default_factory=dict)
 
 
+# The published series POT can extract peaks from: the column each one stores
+# its values under, and the config key naming the module that publishes it.
+_POT_TARGETS = {"dwl": ("Water Level", "dwl_root"),
+                "ntr": ("NTR",         "ntr_root")}
+
+# Keys consumed only by input resolution; not part of POTConfig.
+_RESOLUTION_KEYS = ("station_id", "station_ids", "pot_targets", "pot_datums",
+                    "pot_overwrite", "dwl_root", "ntr_root", "data_dir",
+                    "input_csvs")
+
+
 def run(config) -> Union[POTResult, PipelineResult, dict]:
-    """Execute the requested stages.
+    """Extract peaks for one series, or for a batch of stations.
+
+    With upstream stages, return a PipelineResult per station.
 
     Parameters
     ----------
-    config : dict | POTConfig | PreprocessConfig
-        Job configuration. A ``POTConfig`` (or a dict with no preprocessing
-        stages) runs POT only. A dict whose ``stages`` include any of
-        ``download``/``detrend``/``ntr`` runs the upstream pipeline first.
+    config : dict or POTConfig
+        A ``POTConfig`` runs one extraction. A dict with ``station_ids``
+        resolves one published series per station, target and datum. A dict
+        with ``input_csv`` or ``input_csvs`` runs on explicit paths.
 
     Returns
     -------
-    POTResult
-        A single POT-only extraction (a ``POTConfig``, or a dict resolving to
-        one input series).
-    PipelineResult
-        A single-station / no-station run with preprocessing stages; bundles the
-        preprocess result and a ``pot`` map ``{target: POTResult}``.
-    dict[str, POTResult | PipelineResult]
-        A batch over ``station_ids`` (keyed by station) or over ``input_csvs``
-        (keyed by file stem). A batch of size one collapses to the single
-        result above.
+    POTResult                when a single series is resolved.
+    dict[str, POTResult]     keyed by output stem when several run. A value of
+                             None means an up-to-date file was kept.
     """
-    # POTConfig instance → POT-only (backward compatible).
     if isinstance(config, POTConfig):
         return POTOrchestrator(config).run()
 
     stages = _resolve_stages(config)
-
-    # PRIMARY: POT-only. One path (input_csv) or many (input_csvs, for CLI
-    # batch processing over explicit absolute paths).
-    if stages == ["pot"]:
-        paths = config.get("input_csvs") if isinstance(config, dict) else None
+    if stages != ["pot"]:
+        return _run_stations(config, stages)
+    if isinstance(config, PreprocessConfig):
+        raise ValueError("POT-only extraction requires a POTConfig or input path.")
+    stations = (_resolve_stations(config) if not config.get("input_csvs")
+                and (config.get("dwl_root") or config.get("ntr_root")) else [])
+    if not stations:
+        paths = config.get("input_csvs")
         if paths:
-            results: dict = {}
+            out: Dict[str, POTResult] = {}
             for p in paths:
                 csv = Path(p)
                 if not csv.is_file():
                     raise FileNotFoundError(f"POT input not found: {csv}")
-                results[csv.stem] = POTOrchestrator(
-                    _as_pot_config(config, overrides={"input_csv": csv})).run()
-            return results if len(results) != 1 else next(iter(results.values()))
+                out[csv.stem] = POTOrchestrator(
+                    _as_pot_config(config, {"input_csv": csv})).run()
+            return out if len(out) != 1 else next(iter(out.values()))
         return POTOrchestrator(_as_pot_config(config)).run()
 
-    # SECONDARY: run the chain once per requested station.
+    targets = _pot_targets(config)
+    datums  = _pot_datums(config)
+    overwrite = bool(config.get("pot_overwrite", False))
+    multi = len([d for d in datums if d]) > 1
+
+    results: Dict[str, POTResult] = {}
+    failures: List[tuple] = []
+    requested: List[str] = []
+    kept: List[str] = []
+    for station in stations:
+        if len(stations) > 1:
+            print(f"\n[POT] ============= station {station} =============")
+        for tag in targets:
+            value_col, root_key = _POT_TARGETS[tag]
+            # A common datum offset cancels in the residual.
+            want = datums if tag == "dwl" else [None]
+            if tag != "dwl" and len([d for d in datums if d]) > 1:
+                print(f"[POT] {tag}: datum-invariant, so one extraction covers "
+                      f"{', '.join(d for d in datums if d)}")
+            for datum in want:
+                stem = f"{tag}_{station}"
+                if multi and datum:
+                    stem = f"{tag}_{station}_{datum}"
+                requested.append(stem)
+                out_dir = _station_dir(config, station)
+                try:
+                    series = _resolve_series(config, station, tag, root_key,
+                                             datum)
+                except FileNotFoundError as exc:
+                    failures.append((stem, str(exc)))
+                    print(f"[POT] !! {stem}: {exc}")
+                    continue
+
+                cfg = _as_pot_config(config, {
+                    "input_csv":     series,
+                    "value_col":     value_col,
+                    "vdatum":        datum or "",
+                    "output_dir":    out_dir,
+                    "base_filename": stem,
+                })
+                if not overwrite:
+                    keep = _up_to_date(cfg)
+                    if keep is not None:
+                        print(f"[POT] {stem}: kept {keep.name}, already up to "
+                              f"date ({_n_peaks(keep)} peaks). Set "
+                              f"POT_OVERWRITE = True to recompute.")
+                        results[stem] = None
+                        kept.append(stem)
+                        continue
+
+                print(f"[POT] {stem}: from {Path(series).name}")
+                results[stem] = POTOrchestrator(cfg).run()
+
+    report_outcome("POT", requested,
+                   [k for k, v in results.items() if v is not None],
+                   failures, kept=kept)
+    if not results:
+        raise RuntimeError(
+            "no peak series was produced; the first problem was: "
+            + (failures[0][1] if failures else "no inputs were resolved"))
+    return results if len(results) != 1 else next(iter(results.values()))
+
+
+# input resolution
+def _resolve_series(config, station: str, tag: str, root_key: str,
+                    datum: Optional[str]) -> Path:
+    """Resolve one series using the requested units and datum."""
+    root = config.get(root_key)
+    if root is None:
+        raise FileNotFoundError(
+            f"no {root_key} is configured, so the {tag!r} series cannot be "
+            f"located; set it in the launcher")
+    folder = Path(root) / station
+    found = _find_series(folder, tag, station, config.get("units"), datum)
+    if found is not None:
+        return found
+
+    module = "detrended_water_level" if tag == "dwl" else "non_tidal_residual"
+    on = f" on {datum}" if datum else ""
+    raise FileNotFoundError(
+        f"no {tag} series{on} for station {station} under {folder}; run the "
+        f"{module} module for this gauge first, or drop it from POT_TARGETS")
+
+
+def _find_series(folder: Path, kind: str, station: str,
+                 units: Optional[str], datum: Optional[str]) -> Optional[Path]:
+    """Use the DWL reader for legacy CSV support when installed."""
+    try:
+        from detrended_water_level.io import find_series
+    except ModuleNotFoundError as exc:
+        if exc.name != "detrended_water_level":
+            raise
+        matches = []
+        for path in folder.glob(f"{kind}_{station}_*.parquet"):
+            meta = read_table_meta(path) or {}
+            if units and meta.get("unit_label") != units:
+                continue
+            if datum and meta.get("datum_label") != datum:
+                continue
+            matches.append(path)
+        return max(matches, key=lambda path: path.stat().st_mtime, default=None)
+    return find_series(folder, kind, station, unit_label=units, datum_label=datum)
+
+
+def _station_dir(config, station: str) -> Path:
+    """Where this station's peak files are written."""
+    if config.get("output_dir") is not None:
+        return Path(config["output_dir"]) / station
+    base = config.get("data_dir")
+    if base is None:
+        raise ValueError("station mode needs data_dir to place its outputs")
+    return Path(base) / "outputs" / station
+
+
+def _resolve_stations(config) -> List[str]:
+    """Stations to process: ``station_ids`` (list or str), or none."""
+    if not isinstance(config, dict):
+        return []
+    s = config.get("station_ids", config.get("station_id"))
+    if s is None:
+        return []
+    return [str(s)] if isinstance(s, str) else [str(x) for x in s]
+
+
+def _pot_targets(config) -> List[str]:
+    """Validate and order the requested targets."""
+    raw = (config.get("pot_targets", "both") if isinstance(config, dict)
+           else "both")
+    if isinstance(raw, str):
+        items = list(_POT_TARGETS) if raw.lower().strip() == "both" else [raw]
+    else:
+        items = list(raw)
+    items = [str(x).lower().strip() for x in items]
+    bad = [x for x in items if x not in _POT_TARGETS]
+    if bad:
+        raise ValueError(
+            f"pot_targets must be 'dwl', 'ntr', 'both', or a list of those; "
+            f"got {bad}")
+    return [t for t in _POT_TARGETS if t in set(items)]
+
+
+def _pot_datums(config) -> List[Optional[str]]:
+    """Vertical datums to extract on.
+
+    Naming one datum keeps the canonical output name the downstream modules
+    read. Naming several tags each file with its datum, because one name for
+    two datums would overwrite one set of peaks with the other.
+    """
+    raw = config.get("pot_datums") if isinstance(config, dict) else None
+    if raw is None:
+        return [None]                      # whatever the store holds
+    items = [raw] if isinstance(raw, str) else list(raw)
+    out: List[Optional[str]] = []
+    for d in items:
+        d = str(d).strip()
+        if d and d not in out:
+            out.append(d)
+    if not out:
+        raise ValueError(
+            "no datum was requested; set POT_DATUMS to one or more of "
+            '"MSL", "NAVD88", ...')
+    return out
+
+
+def _up_to_date(cfg: POTConfig) -> Optional[Path]:
+    """Reuse only complete outputs from the same source and extraction settings."""
+    out = cfg.output_dir / f"{cfg.base_filename}_pot.parquet"
+    plot = cfg.plots_dir / f"{cfg.base_filename}_pot.png"
+    if not out.is_file() or not plot.is_file():
+        return None
+    if cfg.write_csv and not out.with_suffix(".csv").is_file():
+        return None
+    if cfg.input_csv.stat().st_mtime_ns > out.stat().st_mtime_ns:
+        return None
+    meta = read_table_meta(out) or {}
+    if (meta.get("source_series") != cfg.input_csv.name
+            or meta.get("extraction_settings") != cfg.extraction_settings()):
+        return None
+    return out
+
+
+def _n_peaks(path: Path) -> str:
+    """Peak count of an existing file, for the message. Never fatal."""
+    try:
+        if Path(path).suffix.lower() == ".parquet":
+            import pandas as pd
+            return str(len(pd.read_parquet(path)))
+        with Path(path).open("r", encoding="utf-8") as fh:
+            return str(max(sum(1 for _ in fh) - 1, 0))
+    except OSError:
+        return "?"
+
+
+def _as_pot_config(config: dict, overrides: Optional[dict] = None) -> POTConfig:
+    """Build a POTConfig from the launcher dict plus per-series overrides."""
+    data = {k: v for k, v in config.items() if k not in _RESOLUTION_KEYS}
+    data.update(overrides or {})
+    return POTConfig(**data)
+
+
+def _run_stations(config, stages):
     stations = _resolve_stations(config)
     data_dir = _data_dir(config)
     if not stations:
@@ -126,7 +316,12 @@ def _run_chain(config, stages) -> PipelineResult:
                             if isinstance(config, dict) else "NTR"))
 
         for tag, csv, value_col in targets:
-            pot_cfg = _as_pot_config(config, overrides={
+            metadata = read_table_meta(Path(csv)) if csv and tag != "input" else {}
+            metadata = metadata or {}
+            pot_cfg = _as_pot_config(dict(config), overrides={
+                "units": metadata.get("unit_label") or pre_cfg.units,
+                "vdatum": "" if tag == "ntr" else metadata.get("datum_label") or pre_cfg.vdatum,
+                "base_filename": f"ntr_{pre_cfg.station_id}" if tag == "ntr" else Path(csv).stem,
                 "input_csv":    csv,
                 "datetime_col": pre_cfg.datetime_col,
                 "value_col":    value_col,
@@ -134,17 +329,6 @@ def _run_chain(config, stages) -> PipelineResult:
             pot_results[tag] = POTOrchestrator(pot_cfg).run()
 
     return PipelineResult(preprocess=pre, pot=pot_results)
-
-
-# ── helpers ────────────────────────────────────────────────────────────────
-def _resolve_stations(config) -> list:
-    """Stations to process: ``station_ids`` (list/str) or legacy ``station_id``."""
-    if not isinstance(config, dict):
-        return []
-    s = config.get("station_ids", config.get("station_id"))
-    if s is None:
-        return []
-    return [str(s)] if isinstance(s, str) else [str(x) for x in s]
 
 
 def _data_dir(config) -> Optional[Path]:
@@ -213,14 +397,7 @@ def _resolve_stages(config) -> list:
     if isinstance(stages, str):
         stages = [stages]
     order = ("download", "detrend", "ntr", "pot")
-    return [s for s in order if s in set(stages)]
-
-
-def _as_pot_config(config, overrides: Optional[dict] = None) -> POTConfig:
-    """Build a POTConfig from a dict/POTConfig, applying optional overrides."""
-    if isinstance(config, POTConfig):
-        return config if not overrides else config.model_copy(update=overrides)
-    data = dict(config)            # POTConfig ignores extra (preprocessing) keys
-    if overrides:
-        data.update(overrides)
-    return POTConfig(**data)
+    unknown = set(stages).difference(order)
+    if unknown:
+        raise ValueError(f"Unknown POT stages: {sorted(unknown)}")
+    return [s for s in order if s in stages]

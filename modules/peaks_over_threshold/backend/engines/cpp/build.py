@@ -10,7 +10,7 @@ and installs the resulting extension into the expanded orchestration package
 Usage
 -----
     python build.py          # build in-place
-    python build.py clean    # remove build artefacts
+    python build.py clean    # remove build artifacts
 
 Requires: pybind11 (pip install pybind11)
 
@@ -54,6 +54,7 @@ def _build_setuptools() -> None:
     ext = Extension(
         MODULE_NAME,
         sources=[str(SOURCE_FILE)],
+        depends=[str(SOURCE_FILE.with_name("POTThresholdSearch.hpp"))],
         include_dirs=[pybind11.get_include(), str(HERE)],
         language="c++",
     )
@@ -73,10 +74,7 @@ def _build_setuptools() -> None:
     cmd.run()
 
     lib_dir = Path(cmd.build_lib)
-    for produced in lib_dir.rglob(f"{MODULE_NAME}*"):
-        _install_artifact(produced)
-        return
-    print("[build.py] WARNING: compiled module not found in build output")
+    _install_artifact(lib_dir / (MODULE_NAME + _get_ext_suffix()))
 
 
 def _build_cmake() -> None:

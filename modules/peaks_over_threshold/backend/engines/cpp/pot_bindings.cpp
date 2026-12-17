@@ -27,7 +27,7 @@ namespace py = pybind11;
  * interevent_sec         : inter-event gap (s)
  * method                 : 0 = Hydrograph, 1 = PeakGap
  * target_events_per_year : target event rate (events / yr)
- * tolerance              : acceptance window on |rate − target| (events / yr)
+ * tolerance              : maximum accepted rate above target (events / yr)
  * start_percentile       : initial threshold percentile in [0, 100)
  * step_size              : percentile step per iteration
  * max_iter               : iteration budget
@@ -73,10 +73,13 @@ py::dict find_threshold_for_target(
                      "method must be 0 (hydrograph) or 1 (peak_gap)");
     }
 
-    pot::ThresholdSearchResult r = pot::find_threshold_for_target(
-        v, t, n,
-        interevent_sec, sm, target_events_per_year, tolerance,
-        start_percentile, step_size, max_iter, record_length_years);
+    pot::ThresholdSearchResult r;
+    {
+        py::gil_scoped_release release;
+        r = pot::find_threshold_for_target(
+            v, t, n, interevent_sec, sm, target_events_per_year, tolerance,
+            start_percentile, step_size, max_iter, record_length_years);
+    }
 
     // Copy peak indices to int64 numpy.
     py::array_t<std::int64_t> idx_arr(static_cast<py::ssize_t>(r.peak_indices.size()));

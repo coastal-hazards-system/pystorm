@@ -1,16 +1,6 @@
-"""solver - thin wrappers around the _pot pybind11 extension.
+"""Expose the optional C++ threshold search.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-CyHAN v2.2 §4.1 specifies the binding role: a conduit exposing engine
-capability without leaking engine internals upward and without absorbing
-orchestration responsibility. Higher-level dispatch and fallback live in
-``sampling/threshold_search.py``.
-
-Public API
-----------
-  CPP_KERNEL_AVAILABLE                   bool - True iff `_pot` imported
-  find_threshold_for_target_cpp(...)     direct call into the C++ kernel
 """
 
 from typing import Dict

@@ -1,16 +1,6 @@
-"""config - pydantic models for the POT job request.
+"""Validate settings for a single peak extraction.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-Defines the configuration surface for a single Peaks-Over-Threshold extraction
-and for the optional upstream NTR-pipeline stages. Validated on construction;
-downstream code may assume types and ranges are honoured.
-
-Public API
-----------
-  POTConfig                  POT extraction run request
-  PreprocessConfig           download -> detrend -> ntr pipeline request
-  Stage                      Literal of the four selectable stages
 """
 
 from pathlib import Path
@@ -18,43 +8,33 @@ from typing  import List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-# The four stages a run may select, in canonical execution order.
-Stage = Literal["download", "detrend", "ntr", "pot"]
-STAGE_ORDER: Tuple[str, ...] = ("download", "detrend", "ntr", "pot")
-
-
 class POTConfig(BaseModel):
-    """Top-level POT extraction job request.
+    """Settings for a single time series, validated before extraction."""
 
-    A run reads a time-series CSV at ``input_csv`` (columns ``datetime_col``
-    and ``value_col``), iterates a percentile threshold upward until the event
-    rate matches ``target_events_per_year`` within ``tolerance``, and writes
-    the converged peaks CSV + a diagnostic plot.
-    """
+    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
 
-    model_config = ConfigDict(frozen=True)
-
-    # ── I/O ────────────────────────────────────────────────────────────────
-    input_csv:    Path
-    output_dir:   Path
+    input_csv: Path
+    output_dir: Path
+    base_filename: Optional[str] = None
+    write_csv:    bool = False
     plots_dir:    Path
     datetime_col: str = "Date Time"
     value_col:    str = "Storm Surge"
 
-    # ── Display ────────────────────────────────────────────────────────────
+    # Display
     units:  str = "m"
     vdatum: str = ""
 
-    # ── Event independence ────────────────────────────────────────────────
+    # Event independence
     interevent_hours: float = Field(default=48.0, gt=0.0)
     method: Literal["hydrograph", "peak_gap"] = "hydrograph"
 
-    # ── Threshold-search target / iteration ───────────────────────────────
+    # Threshold-search target / iteration
     target_events_per_year: float = Field(default=10.0, gt=0.0)
-    tolerance:              float = Field(default=0.25, gt=0.0)
+    tolerance:              float = Field(default=0.25, ge=0.0)
     start_percentile:       float = Field(default=75.0, ge=0.0, lt=100.0)
     step_size:              float = Field(default=0.01, gt=0.0)
-    max_iter:               Optional[int] = None  # None ⇒ derive from band
+    max_iter:               Optional[int] = Field(default=None, gt=0)
 
     @field_validator("method", mode="before")
     @classmethod
@@ -65,6 +45,16 @@ class POTConfig(BaseModel):
             if v == "peaks":
                 v = "peak_gap"
         return v
+
+    def extraction_settings(self) -> dict:
+        """Parameters that determine whether stored peaks can be reused."""
+        return self.model_dump(mode="json", exclude={
+            "output_dir", "plots_dir", "base_filename", "write_csv", "input_csv"
+        })
+
+
+Stage = Literal["download", "detrend", "ntr", "pot"]
+STAGE_ORDER: Tuple[str, ...] = ("download", "detrend", "ntr", "pot")
 
 
 class PreprocessConfig(BaseModel):

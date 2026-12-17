@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name            = "peaks_over_threshold"
-version         = "0.1.0"
+version         = "1.0.0"
 description     = "Peaks-Over-Threshold (POT) event extraction with a C++ threshold-search kernel."
 readme          = "README.md"
 requires-python = ">=3.10"

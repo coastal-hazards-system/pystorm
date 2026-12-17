@@ -1,18 +1,6 @@
-"""threshold_search - iterative percentile-threshold search (C++ or Python).
+"""Select the highest threshold that meets the target event rate.
 
 Author : Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
-
-Increments a percentile threshold from ``start_percentile`` in steps of
-``step_size`` until the segmentation-derived event rate is within
-``tolerance`` of the target. Defers the inner per-iteration work to the
-``_pot`` C++ kernel when available; falls back to a pure-numpy implementation
-that produces identical results.
-
-Public API
-----------
-  ThresholdSearchResult              dataclass holding the converged state
-  IterativeThresholdSearch(config)
-      .run(values, times_sec) -> ThresholdSearchResult
 """
 
 from dataclasses import dataclass
@@ -67,11 +55,11 @@ class IterativeThresholdSearch:
         self.start_percentile       = float(start_percentile)
         self.step_size              = float(step_size)
         self.max_iter               = max_iter
-        # > 0 overrides the time-span duration with an effective duration.
+        # > 0 overrides the time-span duration with an effective record length.
         self.record_length_years    = record_length_years
         self.use_cpp                = use_cpp and CPP_KERNEL_AVAILABLE
 
-    # ──────────────────────────────────────────────────────────────────────
+
     def run(self, values: np.ndarray, times_sec: np.ndarray) -> ThresholdSearchResult:
         v = np.ascontiguousarray(values,    dtype=np.float64).ravel()
         t = np.ascontiguousarray(times_sec, dtype=np.float64).ravel()
@@ -79,12 +67,22 @@ class IterativeThresholdSearch:
             raise ValueError("values and times_sec must have the same length")
         if v.size < 2:
             raise ValueError("need at least two samples")
+        if not (np.isfinite(v).all() and np.isfinite(t).all()):
+            raise ValueError("samples and times must be finite")
+        params = (self.interevent_sec, self.target_events_per_year, self.tolerance,
+                  self.start_percentile, self.step_size, self.record_length_years or 0)
+        if (not np.isfinite(params).all() or min(params[:2]) <= 0 or self.tolerance < 0
+                or not 0 <= self.start_percentile < 100 or params[-1] < 0
+                or self.step_size <= 0 or 100 + self.step_size == 100):
+            raise ValueError("invalid threshold search settings")
         if not np.all(np.diff(t) >= 0):
             raise ValueError("times_sec must be sorted ascending")
 
         max_iter = self.max_iter
         if max_iter is None:
-            max_iter = int((100.0 - self.start_percentile) / self.step_size)
+            max_iter = int(np.ceil((100.0 - self.start_percentile) / self.step_size))
+        if not isinstance(max_iter, (int, np.integer)) or not 0 < max_iter <= 2147483647:
+            raise ValueError("max_iter must be a positive 32-bit integer")
 
         if self.use_cpp:
             r = find_threshold_for_target_cpp(
@@ -110,7 +108,7 @@ class IterativeThresholdSearch:
             )
         return self._run_python(v, t, max_iter)
 
-    # ──────────────────────────────────────────────────────────────────────
+
     def _run_python(
         self,
         v:        np.ndarray,
@@ -118,7 +116,7 @@ class IterativeThresholdSearch:
         max_iter: int,
     ) -> ThresholdSearchResult:
         if self.record_length_years and self.record_length_years > 0.0:
-            duration_years = float(self.record_length_years)   # effective duration
+            duration_years = float(self.record_length_years)   # effective record length
         else:
             duration_years = float(t[-1] - t[0]) / _SECONDS_PER_YEAR
             if duration_years <= 0.0:
@@ -136,50 +134,33 @@ class IterativeThresholdSearch:
         # break early: the rate-vs-threshold curve can hump (dense low-threshold
         # exceedances merge into few events), so a low-threshold rate may dip
         # below target before the storm-level band.
-        ge   = None     # (threshold, peaks, ev, percentile, iters)
-        last = None
-        percentile = self.start_percentile
-        for it in range(max_iter):
-            if percentile >= 100.0:
+        # Preserve the original grid positions for reproducible percentile ranks.
+        grid = []
+        pct = self.start_percentile
+        for _ in range(max_iter):
+            if pct >= 100:
                 break
-            frac = 1.0 - percentile / 100.0
-            k    = int(np.floor(frac * (n - 1)))
-            k    = max(0, min(k, n - 1))
-            threshold = float(sorted_desc[k])
+            grid.append(pct)
+            pct += self.step_size
 
-            exceed_idx = np.flatnonzero(v > threshold)
-            if exceed_idx.size == 0:
-                percentile += self.step_size
+        best = ThresholdSearchResult(
+            np.nan, np.empty(0, dtype=np.int64), False, 0, 0.0,
+            self.start_percentile, False)
+        previous = sorted_desc[0]
+        for j in range(len(grid), 0, -1):
+            pct = grid[j - 1]
+            threshold = float(sorted_desc[int((1 - pct / 100) * (n - 1))])
+            if threshold == previous:
                 continue
-            peak_idx = segmenter(v, t, exceed_idx, self.interevent_sec)
-            if peak_idx.size == 0:
-                percentile += self.step_size
+            previous = threshold
+            peaks = segmenter(v, t, np.flatnonzero(v > threshold), self.interevent_sec)
+            if peaks.size <= best.peak_indices.size:
                 continue
-
-            ev_per_yr = peak_idx.size / duration_years
-            last = (threshold, peak_idx, ev_per_yr, percentile, it + 1)
-            if ev_per_yr >= self.target_events_per_year:
-                ge = last          # highest-threshold state with rate >= target
-            percentile += self.step_size
-
-        if ge is not None:
-            threshold, peak_idx, ev_per_yr, pct, iters = ge
-            converged = ev_per_yr <= self.target_events_per_year + self.tolerance
-        elif last is not None:
-            threshold, peak_idx, ev_per_yr, pct, iters = last
-            converged = False
-        else:
-            return ThresholdSearchResult(
-                threshold=float("nan"), peak_indices=np.empty(0, dtype=np.int64),
-                converged=False, iterations=0, events_per_year=0.0,
-                final_percentile=self.start_percentile, used_cpp_kernel=False)
-
-        return ThresholdSearchResult(
-            threshold        = threshold,
-            peak_indices     = peak_idx,
-            converged        = converged,
-            iterations       = iters,
-            events_per_year  = ev_per_yr,
-            final_percentile = pct,
-            used_cpp_kernel  = False,
-        )
+            rate = peaks.size / duration_years
+            reached = rate >= self.target_events_per_year
+            best = ThresholdSearchResult(
+                threshold, peaks, reached and rate <= self.target_events_per_year + self.tolerance,
+                j, rate, pct, False)
+            if reached:
+                break
+        return best

@@ -41,7 +41,7 @@ detrended_parquet = "data/inputs/processed/<station>/dwl_<station>_<unit>_<datum
 trend_parquet     = "data/inputs/processed/<station>/trend_<station>_<unit>_<datum>.parquet"
 ntr_parquet       = "data/inputs/processed/<station>/ntr_<station>_<unit>_<datum>.parquet"
 # POT extraction - the chain runs POT on BOTH processed series.
-dwl_peaks_csv     = "data/outputs/<station>/dwl_<station>_pot.csv"
-ntr_peaks_csv     = "data/outputs/<station>/ntr_<station>_pot.csv"
-peaks_csv         = "<base>_pot.csv"     # generic form (<base> = input CSV stem)
+dwl_peaks_parquet = "data/outputs/<station>/dwl_<station>_<unit>_<datum>_pot.parquet"
+ntr_peaks_parquet = "data/outputs/<station>/ntr_<station>_pot.parquet"
+peaks_csv         = "<base>_pot.csv"     # optional export
 plot              = "<base>_pot.png"

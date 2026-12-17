@@ -5,45 +5,9 @@
  *
  * @author      Norberto C. Nadal-Caraballo, PhD  <norberto.c.nadal-caraballo@usace.army.mil>
  *
- * Header-only kernel for the POT inner loop. Given a sorted-by-time
- * environmental record (values, times), iterates a percentile-based threshold
- * upward from `start_percentile` in steps of `step_size` until the event rate
- * derived from the chosen segmentation method is within `tolerance` of the
- * target events-per-year. Returns the converged threshold and the indices of
- * the selected peak rows in the original input ordering.
- *
- * Public API
- * ----------
- *   pot::SegmentationMethod  Hydrograph | PeakGap
- *   pot::ThresholdSearchResult
- *   pot::find_threshold_for_target(...)
- *
- * Algorithm
- * ---------
- * Step 1 - Pre-sort values descending (separately) for O(1) percentile lookup.
- * Step 2 - For each iteration `i` of `max_iter`:
- *           p   = start_percentile + i * step_size
- *           thr = sorted_values[k] where k = floor((1 - p/100) * (n - 1))
- *           Filter exceedances (i: values[i] > thr) preserving time order.
- *           Segment into independent events per method.
- *           events_per_year = n_events / duration_years
- *           If |events_per_year - target| < tolerance: converged.
- *
- * Segmentation
- * ------------
- *  - Hydrograph: group consecutive exceedances whose time-gap to the previous
- *    exceedance is <= interevent_sec; take the per-group argmax.
- *  - PeakGap   : within a contiguous block of exceedances, drop any sample
- *    whose preceding neighbor is within interevent_sec AND has a larger
- *    value (the v1 sequential filter).
- *
- * Notes
- * -----
- *  - Times are passed as Unix epoch seconds (float64), already ascending.
- *  - Duration in years is (times.back() - times.front()) / (365.25 * 86400).
- *  - All operations are deterministic; no RNG is used.
  */
-
+#include <functional>
+#include <limits>
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -67,70 +31,6 @@ struct ThresholdSearchResult {
     double                   final_percentile{0.0};
 };
 
-namespace detail {
-
-inline std::vector<std::size_t> segment_hydrograph(
-    const double* values,
-    const double* times_sec,
-    const std::vector<std::size_t>& exceed_idx,
-    double interevent_sec)
-{
-    // Groups consecutive exceedances by time-gap > interevent_sec; per group
-    // selects the argmax of values. exceed_idx is already in ascending time order.
-    std::vector<std::size_t> peaks;
-    if (exceed_idx.empty())
-        return peaks;
-
-    std::size_t group_start = 0;
-    auto flush_group = [&](std::size_t end_exclusive) {
-        std::size_t best = exceed_idx[group_start];
-        for (std::size_t k = group_start + 1; k < end_exclusive; ++k) {
-            const std::size_t idx = exceed_idx[k];
-            if (values[idx] > values[best]) best = idx;
-        }
-        peaks.push_back(best);
-    };
-
-    for (std::size_t k = 1; k < exceed_idx.size(); ++k) {
-        const double dt = times_sec[exceed_idx[k]] - times_sec[exceed_idx[k - 1]];
-        if (dt > interevent_sec) {
-            flush_group(k);
-            group_start = k;
-        }
-    }
-    flush_group(exceed_idx.size());
-    return peaks;
-}
-
-inline std::vector<std::size_t> segment_peak_gap(
-    const double* values,
-    const double* times_sec,
-    const std::vector<std::size_t>& exceed_idx,
-    double interevent_sec)
-{
-    // Mirrors v1 sequential filter: keep[i] = true initially; if the gap to
-    // the previous kept sample is < interevent_sec and values[i] <= prev, drop it.
-    std::vector<std::size_t> peaks;
-    if (exceed_idx.empty())
-        return peaks;
-
-    std::vector<bool> keep(exceed_idx.size(), true);
-    for (std::size_t k = 1; k < exceed_idx.size(); ++k) {
-        const double dt =
-            times_sec[exceed_idx[k]] - times_sec[exceed_idx[k - 1]];
-        if (dt < interevent_sec &&
-            values[exceed_idx[k]] <= values[exceed_idx[k - 1]]) {
-            keep[k] = false;
-        }
-    }
-    peaks.reserve(exceed_idx.size());
-    for (std::size_t k = 0; k < exceed_idx.size(); ++k)
-        if (keep[k]) peaks.push_back(exceed_idx[k]);
-    return peaks;
-}
-
-} // namespace detail
-
 inline ThresholdSearchResult find_threshold_for_target(
     const double*   values,
     const double*   times_sec,
@@ -142,8 +42,17 @@ inline ThresholdSearchResult find_threshold_for_target(
     double          start_percentile,
     double          step_size,
     int             max_iter,
-    double          record_length_years = 0.0)   // <= 0 -> derive from time span
+    double          record_length_years = 0.0)   // 0 -> derive from time span
 {
+    for (double x : {interevent_sec, target_events_per_year, tolerance,
+                     step_size, start_percentile, record_length_years})
+        if (!std::isfinite(x))
+            throw std::invalid_argument("search parameters must be finite");
+    if (tolerance < 0 || record_length_years < 0)
+        throw std::invalid_argument("negative tolerance or record length");
+    for (std::size_t i = 0; i < n; ++i)
+        if (!std::isfinite(values[i]) || !std::isfinite(times_sec[i]))
+            throw std::invalid_argument("samples and times must be finite");
     if (n < 2)
         throw std::runtime_error("pot::find_threshold_for_target: need n >= 2");
     if (interevent_sec <= 0.0)
@@ -177,80 +86,56 @@ inline ThresholdSearchResult find_threshold_for_target(
     std::vector<double> sorted_desc(values, values + n);
     std::sort(sorted_desc.begin(), sorted_desc.end(), std::greater<double>());
 
-    auto exceed_for = [&](double thr) {
-        std::vector<std::size_t> e;
-        e.reserve(n / 4);
-        for (std::size_t i = 0; i < n; ++i)
-            if (values[i] > thr) e.push_back(i);
-        return e;
-    };
-    auto segment = [&](const std::vector<std::size_t>& exceed) {
-        return (method == SegmentationMethod::Hydrograph)
-            ? detail::segment_hydrograph(values, times_sec, exceed, interevent_sec)
-            : detail::segment_peak_gap (values, times_sec, exceed, interevent_sec);
-    };
-
-    // One-sided search: scan the threshold upward and keep the HIGHEST-threshold
-    // state whose rate is still >= target - the most selective cut that still
-    // yields at least the needed event count, isolating the genuine extremes.
-    // The caller rank-trims the small overshoot down to the exact count. We
-    // never break early: the rate-vs-threshold curve can hump (dense
-    // low-threshold exceedances merge into few events), so a low-threshold rate
-    // can briefly fall below target before the storm-level band; scanning the
-    // full range keeps the high (descending-edge) threshold. `tolerance` flags
-    // whether that tightest rate sits within [target, target + tol].
-    bool   have_ge = false, have_last = false;
-    double ge_thr = 0.0, ge_ev = 0.0, ge_pct = 0.0; int ge_iter = 0;
-    double last_thr = 0.0, last_ev = 0.0, last_pct = 0.0; int last_iter = 0;
-
-    double percentile = start_percentile;
-    for (int iter = 0; iter < max_iter; ++iter, percentile += step_size) {
-        if (percentile >= 100.0) break;
-
-        const double frac = 1.0 - percentile / 100.0;
-        std::size_t   k   = static_cast<std::size_t>(
-                                std::floor(frac * static_cast<double>(n - 1)));
-        if (k >= n) k = n - 1;
-        const double threshold = sorted_desc[k];
-
-        std::vector<std::size_t> exceed = exceed_for(threshold);
-        if (exceed.empty()) continue;
-        std::vector<std::size_t> peaks = segment(exceed);
-        if (peaks.empty()) continue;
-
-        const double ev_per_yr =
-            static_cast<double>(peaks.size()) / duration_years;
-        last_thr = threshold; last_ev = ev_per_yr;
-        last_pct = percentile; last_iter = iter + 1; have_last = true;
-
-        if (ev_per_yr >= target_events_per_year) {
-            // Highest-threshold state with rate >= target wins (percentile
-            // increases each iter, so the last match is the highest threshold).
-            ge_thr = threshold; ge_ev = ev_per_yr;
-            ge_pct = percentile; ge_iter = iter + 1; have_ge = true;
-        }
+    // Build the grid forward to preserve floating-point ranks. Search backward
+    // because declustering can merge groups as the threshold falls.
+    std::vector<double> grid;
+    for (double p = start_percentile; p < 100 && grid.size() < static_cast<std::size_t>(max_iter);
+         p += step_size) {
+        if (p + step_size == p)
+            throw std::invalid_argument("step_size too small");
+        grid.push_back(p);
     }
 
     ThresholdSearchResult result{};
-    double chosen_thr;
-    if (have_ge) {
-        chosen_thr              = ge_thr;
-        result.events_per_year  = ge_ev;
-        result.final_percentile = ge_pct;
-        result.iterations       = ge_iter;
-        result.converged        = (ge_ev <= target_events_per_year + tolerance);
-    } else if (have_last) {
-        chosen_thr              = last_thr;   // never reached target; best available
-        result.events_per_year  = last_ev;
-        result.final_percentile = last_pct;
-        result.iterations       = last_iter;
-        result.converged        = false;
-    } else {
-        return result;                        // no usable threshold found
-    }
+    result.threshold = std::numeric_limits<double>::quiet_NaN();
+    result.final_percentile = start_percentile;
+    std::vector<std::size_t> peaks;
+    double previous = sorted_desc.front();
+    for (int j = static_cast<int>(grid.size()); j > 0; --j) {
+        const double p = grid[j - 1];
+        const auto k = static_cast<std::size_t>((1.0 - p / 100.0) * (n - 1));
+        const double threshold = sorted_desc[k];
+        if (threshold == previous) continue;
+        previous = threshold;
 
-    result.threshold    = chosen_thr;
-    result.peak_indices = segment(exceed_for(chosen_thr));
+        peaks.clear();
+        std::size_t last = n;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (values[i] <= threshold) continue;
+            if (last == n) {
+                peaks.push_back(i);
+            } else {
+                const double gap = times_sec[i] - times_sec[last];
+                if (method == SegmentationMethod::Hydrograph) {
+                    if (gap > interevent_sec) peaks.push_back(i);
+                    else if (values[i] > values[peaks.back()]) peaks.back() = i;
+                } else if (gap >= interevent_sec || values[i] > values[last]) {
+                    peaks.push_back(i);
+                }
+            }
+            last = i;  // PeakGap compares consecutive exceedances, including dropped rows.
+        }
+        if (peaks.size() <= result.peak_indices.size()) continue;
+        result.peak_indices.swap(peaks);
+        result.threshold = threshold;
+        result.final_percentile = p;
+        result.iterations = j;
+        result.events_per_year = result.peak_indices.size() / duration_years;
+        if (result.events_per_year >= target_events_per_year) {
+            result.converged = result.events_per_year <= target_events_per_year + tolerance;
+            break;
+        }
+    }
     return result;
 }
 
